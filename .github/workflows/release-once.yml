@@ -1,0 +1,44 @@
+# One-off: publishes 1.0.1 from the branch it is on. Not meant for main.
+name: Release 1.0.1
+on:
+  push:
+    branches: [release-run-1.0.1]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-26
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE: 4b32f40a9ece47766179e4d91f6ac894b11fa5b9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+      - run: ./build.sh dmg
+      - name: Publish
+        run: |
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          Cleaning up a worktree no longer loses ignored files.
+
+          - Before, a finished worktree's ignored files were deleted with it, except a differing `.env*`.
+          - Now a worktree with an ignored file that exists nowhere else shows as not finished, and History brings the file back.
+
+          **Homebrew**: `brew update && brew upgrade shed`
+
+          **DMG**: open it and drag Shed to Applications. It is not notarized by Apple yet, so macOS blocks the first start: open **System Settings → Privacy & Security** and click **Open Anyway**.
+
+          Needs macOS 15 or newer, on Apple silicon or Intel.
+          NOTES
+          gh release create v1.0.1 dist/Shed.dmg dist/Shed.zip --target "$SOURCE" --title "Shed 1.0.1" --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Check the public downloads
+        run: |
+          base="https://github.com/$GITHUB_REPOSITORY/releases"
+          for file in Shed.dmg Shed.zip; do
+            curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/$file" "$base/latest/download/$file"
+            cmp "dist/$file" "$RUNNER_TEMP/$file"
+            echo "public $file matches: $(shasum -a 256 "$RUNNER_TEMP/$file" | cut -d' ' -f1)"
+          done
+          ditto -x -k "$RUNNER_TEMP/Shed.zip" "$RUNNER_TEMP/unzipped"
+          codesign --verify --deep --strict "$RUNNER_TEMP/unzipped/Shed.app"
+          echo "version $(plutil -extract CFBundleShortVersionString raw "$RUNNER_TEMP/unzipped/Shed.app/Contents/Info.plist")"
