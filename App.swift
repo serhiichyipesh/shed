@@ -100,7 +100,7 @@ struct LineIcon: View {
     var size: CGFloat = 18
     @Environment(\.backgroundProminence) private var prominence
 
-    private static let colors: [String: Color] = {
+    static let colors: [String: Color] = {
         func color(_ hex: Int, dark: Int) -> Color {
             func shade(_ value: Int) -> NSColor { NSColor(srgbRed: Double(value >> 16) / 255, green: Double(value >> 8 & 255) / 255, blue: Double(value & 255) / 255, alpha: 1) }
             return Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? shade(dark) : shade(hex) })
@@ -136,7 +136,7 @@ struct RootView: View {
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 HStack(spacing: 10) {
-                    LiveShed(isWorking: cleanup.busy != nil || tools.busy || tools.isChecking || market.busy != nil || !market.loading.isEmpty).frame(width: 34, height: 34)
+                    LiveShed(isWorking: cleanup.busy != nil || !cleanup.stages.isEmpty || tools.busy || !tools.stages.isEmpty || tools.isChecking || market.busy != nil || !market.loading.isEmpty).frame(width: 34, height: 34)
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Shed").font(.headline)
                         Text("\(bytes(cleanup.free)) free").font(.caption).foregroundStyle(cleanup.isLow ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary)).monospacedDigit()
@@ -265,13 +265,19 @@ struct Card<Data: RandomAccessCollection, Row: View>: View where Data.Element: I
 
     var body: some View {
         if !items.isEmpty {
-            LazyVStack(spacing: 0) {
-                ForEach(items) { item in
-                    if item.id != items.first?.id { Divider() }
-                    row(item)
-                }
+            Group {
+                // Rows made up front scroll twice as smoothly. Hundreds of them would make the page slow to open.
+                if items.count <= 40 { VStack(spacing: 0) { rows } } else { LazyVStack(spacing: 0) { rows } }
             }
-            .background(.quaternary.opacity(0.4)).clipShape(.rect(cornerRadius: 10))
+            // Not a clip: that draws the whole card again at every step of a scroll.
+            .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 10))
+        }
+    }
+
+    private var rows: some View {
+        ForEach(items) { item in
+            if item.id != items.first?.id { Divider() }
+            row(item)
         }
     }
 }

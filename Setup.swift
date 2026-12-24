@@ -111,6 +111,10 @@ struct Import: Identifiable {
     /// Apps are big and anything with a red flag needs a decision, so neither is picked at first.
     var isPicked: Bool { kind != .harness && (report?.count(.danger) ?? 0) == 0 }
 
+    func jobs(_ keys: [String: String]) -> [Job] {
+        apps.map { app in Job(lane: kind == .harness ? harnesses.first { $0.name == name }?.parts[app]?.lane ?? app : app) { add(app, keys).map { "\(name) in \(app): \($0)" } } }
+    }
+
     func install(_ keys: [String: String]) -> String? {
         let errors = apps.compactMap { app in add(app, keys).map { "\(name) in \(app): \($0)" } }
         return errors.isEmpty ? nil : errors.joined(separator: "\n")

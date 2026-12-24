@@ -7,6 +7,10 @@ struct Update: Identifiable {
     /// The command it runs. nil when only the app itself can do it.
     var command: String?, run: (@Sendable () -> String?)?
     var path: String?
+    /// Updates that use the same package manager or app take turns.
+    var lane = "Claude"
+    /// The Mac app to open, when only it can update itself. A command's path is not one.
+    var app: String? { run == nil && path?.hasSuffix(".app") == true ? path : nil }
     var id: String { "\(name) \(command ?? path ?? "")" }
 }
 
@@ -14,7 +18,7 @@ func findUpdates(_ tools: [Tool]) -> [Update] {
     let apps = tools.filter { $0.kind == .harness }.flatMap { tool in tool.installs.map { (tool, $0) } }
     let found = parallel(apps) { tool, install -> Update? in
         guard let version = install.version?(), version.hasUpdate == true, let from = version.installed, let to = version.latest else { return nil }
-        return Update(name: tool.name, icon: tool.iconName, from: from, to: to, command: install.updateCommand, run: install.update, path: install.path)
+        return Update(name: tool.name, icon: tool.iconName, from: from, to: to, command: install.updateCommand, run: install.update, path: install.path, lane: install.lane)
     }
     return found.compactMap { $0 } + pluginUpdates(tools)
 }

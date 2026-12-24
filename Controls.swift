@@ -52,14 +52,17 @@ struct OpenItems: View {
     }
 }
 
+/// Opens a menu at the pointer. It is made when you ask for it, because a `Menu` in every row makes a list slow to scroll.
+@MainActor func popUp(_ items: some View) { NSHostingMenu(rootView: items.labelStyle(.titleAndIcon)).popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
+
 /// A name that asks where to open its file or folder.
 struct OpenMenu<Content: View>: View {
     let path: String
     @ViewBuilder let label: Content
 
     var body: some View {
-        Menu { OpenItems(path: path).labelStyle(.titleAndIcon) } label: { label.contentShape(.rect) }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize(horizontal: false, vertical: true)
+        Button { popUp(OpenItems(path: path)) } label: { label.contentShape(.rect) }
+            .buttonStyle(.plain).fixedSize(horizontal: false, vertical: true)
             .linkHover().accessibilityHint("Choose where to open it")
     }
 }
@@ -84,10 +87,10 @@ struct OpenButton: View {
             }
             .buttonStyle(SegmentStyle()).help(label(opener)).accessibilityLabel(label(opener))
             Divider().frame(height: 24)
-            Menu { OpenItems(path: path).labelStyle(.titleAndIcon) } label: {
+            Button { popUp(OpenItems(path: path)) } label: {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).frame(width: 20, height: 24)
             }
-            .menuStyle(.button).buttonStyle(SegmentStyle()).menuIndicator(.hidden).help("Open in…").accessibilityLabel("Open in another app")
+            .buttonStyle(SegmentStyle()).help("Open in…").accessibilityLabel("Open in another app")
         }
         .fixedSize().background(.primary.opacity(0.06)).clipShape(.rect(cornerRadius: 7))
         .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.primary.opacity(0.14)) }
@@ -103,37 +106,6 @@ private struct SegmentStyle: ButtonStyle {
 }
 
 // MARK: Lists
-
-/// One thing in a two-column list. The marketplace and the installed pages look the same because of it.
-struct Tile<Icon: View, Badges: View, Trailing: View>: View {
-    let title: String, about: String
-    var isSelected = false, isWarning = false
-    let action: () -> Void
-    @ViewBuilder let icon: Icon
-    @ViewBuilder let badges: Badges
-    @ViewBuilder let trailing: Trailing
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Button(action: action) {
-                HStack(spacing: 12) {
-                    icon
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 5) { Text(title).fontWeight(.medium).lineLimit(1).truncationMode(.middle); badges }
-                        Text(described(about)).font(.callout).foregroundStyle(isWarning ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary)).lineLimit(2).multilineTextAlignment(.leading)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .frame(maxWidth: .infinity, minHeight: 66, alignment: .leading).contentShape(.rect)
-            }
-            .buttonStyle(.plain).accessibilityHint("Shows details")
-            trailing
-        }
-        .padding(.horizontal, 10).rowHover(isSelected: isSelected).clipShape(.rect(cornerRadius: 12))
-    }
-}
-
-let twoColumns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
 
 /// A filter above a list.
 struct Chip<Icon: View>: View {

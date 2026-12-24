@@ -245,7 +245,7 @@ struct ToolDetail: View {
             let install = tool.installs[index]
             InfoBox(title: tool.kind == .harness ? (install.owner == "App" ? "Mac app" : "Command from \(install.owner)") : install.enabled ? "In \(install.owner)" : "In \(install.owner) (off)") {
                 if let note = install.note { Label(note, systemImage: "info.circle").font(.callout).foregroundStyle(.orange) }
-                if install.version != nil { VersionView(name: tool.name, install: install, model: model) }
+                if install.version != nil { VersionView(id: tool.id, name: tool.name, install: install, model: model) }
                 ForEach(install.facts) { FactRow(fact: $0) }
                 if let path = install.path { PathRow(path: path) }
             }
@@ -367,11 +367,11 @@ struct AddToOthers: View {
         HStack {
             if !choices.isEmpty {
                 AppPicker(title: "Add to…", verb: "Add", apps: choices.map(\.app), owned: tool.kind == .plugin ? [] : tool.installs.map(\.owner), note: { _ in note }) { picked in
-                    Task { await model.perform(choices.filter { picked.contains($0.app) }.map(\.add)) }
+                    Task { await model.perform(tool.id, choices.filter { picked.contains($0.app) }.map { Job(lane: $0.app, run: $0.add) }) }
                 }
-                .disabled(model.busy)
+                .disabled(model.stages[tool.id] != nil)
             }
-            if model.busy { ProgressView().controlSize(.small) }
+            if let stage = model.stages[tool.id] { StageView(stage: stage) }
         }
         .task {
             guard tool.kind == .plugin else { return }
@@ -404,7 +404,8 @@ struct AccountView: View {
 }
 
 struct VersionView: View {
-    let name: String, install: Install
+    /// Of the tool.
+    let id: String, name: String, install: Install
     let model: ToolsModel
     @State private var version: Version?
     @State private var confirm = false
@@ -421,7 +422,7 @@ struct VersionView: View {
                 Spacer()
                 if version?.hasUpdate == true {
                     if install.update != nil {
-                        Button("Update…") { confirm = true }.pointerStyle(.link).disabled(model.busy)
+                        if let stage = model.stages[id] { StageView(stage: stage) } else { Button("Update…") { confirm = true }.pointerStyle(.link) }
                     } else {
                         Text("Update it in the app").foregroundStyle(.secondary)
                     }
@@ -431,7 +432,7 @@ struct VersionView: View {
         }
         .task { await check() }
         .alert("Update \(name)?", isPresented: $confirm) {
-            Button("Update") { Task { if let update = install.update { await model.perform([update]); await check() } } }
+            Button("Update") { Task { if let update = install.update { await model.perform(id, [Job(lane: install.lane, run: update)]); await check() } } }
             Button("Cancel", role: .cancel) {}
         } message: { Text("Runs \(install.updateCommand ?? ""). Restart open \(name) sessions afterwards.") }
     }
@@ -466,7 +467,7 @@ func offerSources(_ kind: Tool.Kind, fresh: Bool) -> [() -> (offers: [Offer], er
 final class MarketModel {
     private(set) var offers: [Tool.Kind: [Offer]] = [:]
     var busy: String?
-    var message: String?
+    var message: String? { get { Notice.shared.text } set { Notice.shared.text = newValue } }
     /// The store to show first on the next page.
     var wanted: String?
     /// Lists still on their way, by kind. The page fills up while they load.
@@ -516,20 +517,12 @@ final class MarketModel {
         await load(target)
         return target
     }
-
-    func work(_ text: String, _ action: @escaping @Sendable () -> String?) async -> Bool {
-        guard busy == nil else { return false }
-        busy = text
-        let error = await Task.detached { action() }.value
-        busy = nil
-        message = error
-        return error == nil
-    }
 }
 
 extension Offer {
     /// Servers and apps have nothing to read before you install them.
     var hasFiles: Bool { kind == .plugin || kind == .skill }
+    @MainActor var logoAddress: String? { logo ?? (BrandIcon.image(title.lowercased().replacing("mcp", with: "")) == nil ? repo.map { "https://github.com/\($0.components(separatedBy: "/")[0]).png?size=160" } : nil) }
 }
 
 /// A logo from the store itself, or the closest one Shed knows.
@@ -538,7 +531,7 @@ struct OfferLogo: View {
     var size: CGFloat = 40
     @State private var image: NSImage?
 
-    private var address: String? { offer.logo ?? (BrandIcon.image(offer.title.lowercased().replacing("mcp", with: "")) == nil ? offer.repo.map { "https://github.com/\($0.components(separatedBy: "/")[0]).png?size=160" } : nil) }
+    private var address: String? { offer.logoAddress }
 
     var body: some View {
         Group {
@@ -560,9 +553,11 @@ struct StoreIcon: View {
     let name: String
     var size: CGFloat = 18
     var body: some View {
-        if name == "Microsoft" { OfferLogo(offer: Offer(kind: .plugin, name: name, market: name, logo: "https://github.com/microsoft.png?size=160", source: .unreadable(""), key: name), size: size) }
-        else { BrandIcon(name: name, fallback: name == "Official" ? "checkmark.seal" : "square.stack.3d.up", size: size) }
+        if let logo = Self.address(name) { OfferLogo(offer: Offer(kind: .plugin, name: name, market: name, logo: logo, source: .unreadable(""), key: name), size: size) }
+        else { BrandIcon(name: name, fallback: Self.fallback(name), size: size) }
     }
+    static func address(_ name: String) -> String? { name == "Microsoft" ? "https://github.com/microsoft.png?size=160" : nil }
+    static func fallback(_ name: String) -> String { name == "Official" ? "checkmark.seal" : "square.stack.3d.up" }
 }
 
 struct MarketView: View {
@@ -580,7 +575,6 @@ struct MarketView: View {
     @State private var newSource = ""
     @State private var removing = false
     @State private var page: Listing?
-    @State private var limit = 60
 
     private var offers: [Offer] { model.offers[kind] ?? [] }
     private var isLoading: Bool { model.loading.contains(kind) }
@@ -589,7 +583,7 @@ struct MarketView: View {
     /// Servers and skills come without dates.
     private var sortings: [Sorting] { page?.hasDates == true ? Sorting.allCases : [.popular, .name] }
     private var installed: Set<String> { tools.installed[kind] ?? [] }
-    private func has(_ offer: Offer) -> Bool { !installed.isDisjoint(with: [offer.name, offer.key] + offer.native.values) }
+    private func has(_ offer: Offer, _ installed: Set<String>) -> Bool { !installed.isDisjoint(with: [offer.name, offer.key] + offer.native.values) }
 
     /// Everything the page depends on.
     private struct Query: Equatable { var kind: Tool.Kind, store: String, filter: Filter, search: String, sorting: Sorting, count: Int, installed: Set<String> }
@@ -600,7 +594,7 @@ struct MarketView: View {
             VStack(spacing: 14) {
                 HStack(spacing: 10) {
                     searchField
-                    if model.busy != nil || isLoading { ProgressView().controlSize(.small) }
+                    if model.busy != nil || isLoading || tools.stages[Self.removal] != nil { ProgressView().controlSize(.small) }
                     filterMenu
                     if hasSources { Button("Add Source", systemImage: "plus") { newSource = ""; adding = true }.pointerStyle(.link).popover(isPresented: $adding, arrowEdge: .bottom) { addSource } }
                 }
@@ -609,9 +603,9 @@ struct MarketView: View {
             stores.padding(.bottom, 10)
             Divider()
             if let page, !page.shelves.allSatisfy(\.offers.isEmpty) {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 28) { ForEach(page.shelves, content: shelf) }.centeredColumn().padding(.vertical, 20)
-                }
+                let stages = tools.stages, installed = installed, selected = selected
+                TileList(parts: page.shelves, id: \.id, margin: 20, gap: 28, items: \.offers,
+                         look: { look($0, showsStore: store.isEmpty && page.shelves[0].title == nil, isInstalled: has($0, installed), stage: stages[$0.id], isSelected: selected == $0.id) }, open: { self.selected = $0.id }, head: head)
                 .id("\(store)\(filter.category ?? "")\(sorting)")
             } else if isLoading || page == nil {
                 Loading(text: "Loading \(plural)…")
@@ -632,7 +626,6 @@ struct MarketView: View {
             let result = await Task.detached { Listing(offers, store: query.store, filter: query.filter, search: query.search, sorting: query.sorting, installed: query.installed) }.value
             if !Task.isCancelled { page = result }
         }
-        .onChange(of: [store, search, filter.category ?? "", sorting.rawValue]) { limit = 60 }
         .alert("Remove \(store)?", isPresented: $removing) {
             Button("Remove", role: .destructive) { remove() }
             Button("Cancel", role: .cancel) {}
@@ -665,49 +658,30 @@ struct MarketView: View {
         Chip(title: title, count: count, isOn: store == id) { store = id; filter.category = nil } icon: { if !id.isEmpty, kind != .harness { StoreIcon(name: id, size: 16) } }
     }
 
-    @ViewBuilder private func shelf(_ shelf: Shelf) -> some View {
+    private func head(_ shelf: Shelf) -> some View {
         let isWhole = shelf.offers.count == shelf.count
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if let title = shelf.title {
-                    if shelf.category == nil, !shelf.store.isEmpty, kind != .harness { StoreIcon(name: shelf.store, size: 18).alignmentGuide(.firstTextBaseline) { $0.height * 0.82 } }
-                    Text(title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    if !isWhole, !shelf.store.isEmpty { Button("Show all \(shelf.count.formatted())") { store = shelf.store; filter.category = shelf.category }.buttonStyle(.plain).foregroundStyle(.secondary).linkHover() }
-                } else {
-                    if let category = filter.category {
-                        Button { filter.category = nil } label: { Label("All categories", systemImage: "chevron.left") }.buttonStyle(.plain).foregroundStyle(.secondary).linkHover()
-                        Text(category).font(.title3.weight(.semibold))
-                    }
-                    Spacer()
-                    Text("\(shelf.count.formatted()) \(shelf.count == 1 ? String(plural.dropLast()) : plural)").foregroundStyle(.secondary)
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if let title = shelf.title {
+                if shelf.category == nil, !shelf.store.isEmpty, kind != .harness { StoreIcon(name: shelf.store, size: 18).alignmentGuide(.firstTextBaseline) { $0.height * 0.82 } }
+                Text(title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if !isWhole, !shelf.store.isEmpty { Button("Show all \(shelf.count.formatted())") { store = shelf.store; filter.category = shelf.category }.buttonStyle(.plain).foregroundStyle(.secondary).linkHover() }
+            } else {
+                if let category = filter.category {
+                    Button { filter.category = nil } label: { Label("All categories", systemImage: "chevron.left") }.buttonStyle(.plain).foregroundStyle(.secondary).linkHover()
+                    Text(category).font(.title3.weight(.semibold))
                 }
-            }
-            .padding(.horizontal, 10)
-            let list = shelf.title == nil ? Array(shelf.offers.prefix(limit)) : shelf.offers
-            LazyVGrid(columns: twoColumns, spacing: 2) {
-                ForEach(list) { offer in
-                    row(offer, showsStore: store.isEmpty && shelf.title == nil)
-                        .onAppear { if shelf.title == nil, offer.id == list.last?.id, limit < shelf.offers.count { limit += 60 } }
-                }
+                Spacer()
+                Text("\(shelf.count.formatted()) \(shelf.count == 1 ? String(plural.dropLast()) : plural)").foregroundStyle(.secondary)
             }
         }
+        .padding(.horizontal, 10)
     }
 
-    private func row(_ offer: Offer, showsStore: Bool) -> some View {
-        let isInstalled = has(offer), open = { selected = offer.id }
-        return Tile(title: offer.title, about: offer.summary.isEmpty ? offer.repo ?? offer.market : offer.summary, isSelected: selected == offer.id, action: open) {
-            OfferLogo(offer: offer)
-        } badges: {
-            if offer.reviewer != nil { Image(systemName: "checkmark.seal.fill").font(.caption).foregroundStyle(.blue).accessibilityLabel("Reviewed") }
-            if showsStore, kind != .harness { StoreIcon(name: offer.shelf, size: 12).opacity(0.8).help(offer.shelf) }
-        } trailing: {
-            Button(action: open) {
-                Image(systemName: isInstalled ? "checkmark" : "plus").font(.system(size: 13, weight: .medium)).foregroundStyle(isInstalled ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
-                    .frame(width: 28, height: 28).background(.primary.opacity(isInstalled ? 0 : 0.07), in: .circle).contentShape(.circle)
-            }
-            .buttonStyle(.plain).accessibilityLabel(isInstalled ? "Installed" : "Not installed")
-        }
+    private func look(_ offer: Offer, showsStore: Bool, isInstalled: Bool, stage: Stage?, isSelected: Bool) -> TileLook {
+        TileLook(title: offer.title, about: offer.summary.isEmpty ? offer.repo ?? offer.market : offer.summary, icon: offer.title + (offer.kind == .mcp ? " mcp" : ""), fallback: offer.kind.symbol, address: offer.logoAddress, iconSize: 40,
+                 badges: showsStore && kind != .harness ? [.init(name: offer.shelf, fallback: StoreIcon.fallback(offer.shelf), address: StoreIcon.address(offer.shelf), size: 12, alpha: 0.8, tip: offer.shelf)] : [],
+                 isReviewed: offer.reviewer != nil, isSelected: isSelected, mark: isInstalled ? .added : .add, stage: stage)
     }
 
     private var filterMenu: some View {
@@ -748,13 +722,14 @@ struct MarketView: View {
         }
     }
 
+    private static let removal = "source"
+
     private func remove() {
         let name = store
         store = ""
         Task {
             if addedRepos.contains(name) { addedRepos.removeAll { $0 == name } }
-            else if await model.work("Removing…", { marketplace("remove", "Claude", name) }) { await tools.refresh() }
-            else { return }
+            else if !(await tools.perform(Self.removal, [Job(lane: "Claude") { marketplace("remove", "Claude", name) }])) { return }
             await model.load(kind, force: true)
         }
     }
@@ -771,6 +746,8 @@ struct OfferDetail: View {
     @State private var target: String?
     /// For apps that cannot take the plugin as a whole.
     @State private var parts: PluginParts?
+    @State private var isNew = false
+    private var stage: Stage? { tools.stages[offer.id] }
 
     private var server: Server? { if case .server(let server) = offer.source { server } else { nil } }
     private var harness: Harness? { if case .harness(let harness) = offer.source { harness } else { nil } }
@@ -820,9 +797,10 @@ struct OfferDetail: View {
             }
             if let page = offer.page.flatMap(URL.init(string:)), page.scheme == "https" { Link("See it in \(offer.shelf)", destination: page).linkHover() }
             if let site = offer.website.flatMap(URL.init(string:)), site.scheme == "https" { Link("Website", destination: site).linkHover() }
-            if let busy = model.busy { ProgressView().controlSize(.small); Text(busy).font(.caption).foregroundStyle(.secondary) }
+            if let stage { StageView(stage: stage); if stage == .working { Text("Installing. You can close this.").font(.caption).foregroundStyle(.secondary) } }
         }
-        .disabled(model.busy != nil || isChecking || (server?.keys ?? []).contains { (keys[$0.name] ?? "").isEmpty })
+        .disabled(stage != nil || isChecking || (server?.keys ?? []).contains { (keys[$0.name] ?? "").isEmpty })
+        if isNew, harness == nil { Text("Restart open sessions to use it.").font(.callout).foregroundStyle(.secondary) }
         if offer.kind == .plugin { partsBox }
         if let harness {
             if let place = tools.essentials[harness.name] { InfoBox(title: "On this Mac") { PathRow(path: place) } }
@@ -905,19 +883,9 @@ struct OfferDetail: View {
     }
 
     private func install(_ apps: [String]) {
-        let offer = offer, folder = folder, keys = keys, isApp = harness != nil
-        Task {
-            let done = await model.work("Installing…") {
-                var added: [String] = [], failed: [String] = []
-                for app in apps {
-                    if let error = offer.install(in: app, folder: folder, keys: keys) { failed.append(apps.count > 1 ? "\(app): \(error)" : error) } else { added.append(app) }
-                }
-                if failed.isEmpty { return nil }
-                return ((added.isEmpty ? [] : ["Installed in \(added.formatted(.list(type: .and)))."]) + failed).joined(separator: "\n\n")
-            }
-            await tools.refresh()
-            if done { model.message = isApp ? "\(offer.title) is installed." : "\(offer.title) is installed in \(apps.formatted(.list(type: .and))). Restart open sessions to use it." }
-        }
+        let offer = offer, folder = folder, keys = keys
+        let jobs = apps.map { app in Job(lane: harness?.parts[app]?.lane ?? app) { offer.install(in: app, folder: folder, keys: keys).map { "\(offer.title) in \(app): \($0)" } } }
+        Task { isNew = await tools.perform(offer.id, jobs) }
     }
 }
 

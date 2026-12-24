@@ -10,11 +10,18 @@ final class CleanupModel {
     private(set) var sizes: [Page.Clean: String] = [:]
     private(set) var totals: [Item.Group: Section] = [:]
     private(set) var history = History.all()
+    /// Set while it looks around.
     private(set) var busy: String?
-    private(set) var isDeleting = false
+    /// What is being cleared out or brought back, by item or history entry.
+    private(set) var stages: [String: Stage] = [:]
     /// What the last cleanup did.
     var result: String?
-    var message: String?
+    var message: String? { get { Notice.shared.text } set { Notice.shared.text = newValue } }
+    private let lanes = Lanes()
+    /// Deleted since the scan began, so its result does not bring them back.
+    private var gone: Set<String> = []
+    private var freed: Int64 = 0
+    private var isStale = false
     private(set) var free = freeSpace()
     let disk = diskSize()
     var isAutomatic = AutoClean.isOn
@@ -22,6 +29,9 @@ final class CleanupModel {
     /// What Clear Out takes. Old devices can hold your data, so they are off at first.
     var picked: Set<Item.Group> = [.done, .build, .cache]
 
+    var deleting: Int { items.count { stages[$0.id] == .working } }
+    var isDeleting: Bool { deleting > 0 }
+    var status: String? { isDeleting ? "Clearing out, \(deleting) left…" : busy }
     var isLow: Bool { free < 25_000_000_000 }
     var ready: [Item] { Item.Group.allCases.filter(picked.contains).flatMap { totals[$0]?.items ?? [] } }
     var readySize: Int64 { picked.reduce(0) { $0 + (totals[$1]?.frees ?? 0) } }
@@ -48,46 +58,68 @@ final class CleanupModel {
     func refresh() async {
         guard busy == nil else { return }
         busy = "Looking around…"
+        gone = []
         let found = await Task.detached {
-            scan { early in Task { @MainActor in if self.items.isEmpty { self.items = early } } }
+            scan { early in Task { @MainActor in if self.items.isEmpty { self.items = self.kept(early) } } }
         }.value
-        items = found
+        items = kept(found)
         history = History.all()
         measure()
         busy = nil
+        if isStale { isStale = false; await refresh() }
+    }
+
+    /// Without what was deleted, and the build folders that went with a worktree.
+    private func kept(_ items: [Item]) -> [Item] {
+        items.filter { item in
+            if case .build(let tree) = item.kind, gone.contains(tree) { return false }
+            return !gone.contains(item.id)
+        }
+    }
+
+    /// Git does not like two changes to one repo at once. A build folder waits for the worktree it is in.
+    nonisolated static func lane(_ item: Item, in items: [Item]) -> String {
+        switch item.kind {
+        case .worktree(let tree, _): return tree.main
+        case .build(let place): return items.lazy.compactMap { if case .worktree(let tree, _) = $0.kind, tree.path == place { tree.main } else { nil } }.first ?? place
+        default: return item.id
+        }
     }
 
     func remove(_ targets: [Item]) async {
-        guard busy == nil, !targets.isEmpty else { return }
-        isDeleting = true
-        result = nil
-        var errors: [String] = [], gone = Set<String>(), freed: Int64 = 0
-        for (index, item) in targets.enumerated() {
-            busy = targets.count == 1 ? "Clearing out \(item.name)…" : "Clearing out \(item.name), \(index + 1) of \(targets.count)…"
-            if let error = await Task.detached(operation: { clearOut(item) }).value { errors.append(error); continue }
+        let targets = targets.filter { stages[$0.id] == nil }
+        guard !targets.isEmpty else { return }
+        if !isDeleting { freed = 0; result = nil }
+        for item in targets { stages[item.id] = .working }
+        for task in targets.map({ item in Task { await clear(item) } }) { await task.value }
+    }
+
+    private func clear(_ item: Item) async {
+        if let error = await lanes.run(Job(lane: Self.lane(item, in: items)) { clearOut(item) }) {
+            stages[item.id] = nil
+            Notice.shared.add([error])
+        } else {
+            stages[item.id] = .done
             gone.insert(item.id)
+            if case .worktree(let tree, _) = item.kind { gone.insert(tree.path) }
             if item.group != .review { freed += item.usage.frees }
+            history = History.all()
+            measure()
+            if !isDeleting { result = freed > 0 ? "Cleared out \(bytes(freed)). \(bytes(free)) free now." : "Moved to the Trash. Empty it to free the space." }
+            await showDone()
+            // Taking it off the list is instant. A new scan would take 20 seconds.
+            withAnimation(.smooth(duration: 0.3)) { items = kept(items); stages[item.id] = nil }
         }
-        // Taking them off the list is instant. A new scan would take 20 seconds.
-        let folders = targets.filter { gone.contains($0.id) }.flatMap(\.paths)
-        items.removeAll { item in
-            if case .build(let tree) = item.kind, folders.contains(tree) { return true }
-            return gone.contains(item.id)
-        }
-        history = History.all()
-        measure()
-        busy = nil; isDeleting = false
-        if !gone.isEmpty { result = freed > 0 ? "Cleared out \(bytes(freed)). \(bytes(free)) free now." : "Moved to the Trash. Empty it to free the space." }
-        if !errors.isEmpty { message = errors.joined(separator: "\n") }
     }
 
     func bringBack(_ entry: Deleted) async {
-        guard busy == nil else { return }
-        busy = "Bringing back \(entry.name)…"
-        let error = await Task.detached { putBack(entry) }.value
+        let id = entry.id.uuidString
+        guard stages[id] == nil else { return }
+        stages[id] = .working
+        let error = await lanes.run(Job(lane: entry.backup?.main ?? id) { putBack(entry) })
         history = History.all()
-        busy = nil
-        if let error { message = error } else { await refresh() }
+        stages[id] = nil
+        if let error { Notice.shared.add([error]) } else if busy != nil { isStale = true } else { await refresh() }
     }
 
     func setAutomatic(_ on: Bool) async {
@@ -234,7 +266,7 @@ struct Overview: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(size > 0 ? "You can free up \(bytes(size))" : "Nothing to clear out").font(.largeTitle.bold()).contentTransition(.numericText())
                     Group {
-                        if let busy = model.busy, model.isDeleting { Text(busy) }
+                        if model.isDeleting, let status = model.status { Text(status) }
                         else if let result = model.result { Label(result, systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
                         else if model.isLow { Label("Your disk is nearly full", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
                         else { Text(size > 0 ? "That leaves you \(bytes(model.free + size)) of free space" : "Your Mac is tidy") }
@@ -243,7 +275,7 @@ struct Overview: View {
                 }
                 Spacer(minLength: 8)
                 Button { confirm = true } label: { Text("Clear Out…").padding(.horizontal, 6) }
-                    .buttonStyle(.borderedProminent).controlSize(.extraLarge).pointerStyle(.link).disabled(model.busy != nil || size == 0)
+                    .buttonStyle(.borderedProminent).controlSize(.extraLarge).pointerStyle(.link).disabled(model.isDeleting || size == 0)
             }
             DiskBar(size: model.disk, free: model.free, ready: size)
         }
@@ -339,7 +371,7 @@ struct CleanupView: View {
     var body: some View {
         let sections = model.sections[page] ?? []
         Group {
-            if sections.isEmpty, model.busy != nil, !model.isDeleting { Loading(text: "Looking around…") }
+            if sections.isEmpty, model.busy != nil { Loading(text: "Looking around…") }
             else if sections.isEmpty { EmptyShed(title: "Nothing here", text: page == .worktrees ? "Worktrees that AI apps make show up here." : "All clean.") }
             else {
                 ScrollView {
@@ -347,28 +379,17 @@ struct CleanupView: View {
                         ForEach(sections) { section in
                             SectionHead(title: section.group.title, about: section.group.details) {
                                 if section.items.count > 1, [.done, .build, .cache].contains(section.group) {
-                                    Button("Clear Out \(bytes(section.frees))…") { pending = section.items }.pointerStyle(.link).disabled(model.busy != nil)
+                                    Button("Clear Out \(bytes(section.frees))…") { pending = section.items }.pointerStyle(.link).disabled(section.items.allSatisfy { model.stages[$0.id] != nil })
                                 } else {
                                     Text(bytes(section.group == .shown ? section.items.reduce(0) { $0 + $1.usage.size } : section.frees)).foregroundStyle(.secondary).monospacedDigit()
                                 }
                             }
                             .padding(.top, 14)
-                            Card(items: section.items) { ItemRow(item: $0, isBusy: model.busy != nil) { pending = [$0] } }
+                            Card(items: section.items) { ItemRow(item: $0, stage: model.stages[$0.id]) { pending = [$0] } }
                         }
                     }
                     .centeredColumn().padding(.bottom, 24).padding(.top, 6)
                 }
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let text = model.isDeleting ? model.busy : model.result {
-                HStack(spacing: 8) {
-                    if model.isDeleting { ProgressView().controlSize(.small) } else { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
-                    Text(text).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    if !model.isDeleting { Button("Close", systemImage: "xmark") { model.result = nil }.buttonStyle(IconButtonStyle()) }
-                }
-                .centeredColumn().frame(height: 44).background(.bar)
             }
         }
         .toolbar { RefreshButton(isBusy: model.busy != nil) { await model.refresh() } }
@@ -386,7 +407,7 @@ struct CleanupView: View {
 }
 
 private struct ItemRow: View {
-    let item: Item, isBusy: Bool
+    let item: Item, stage: Stage?
     let delete: (Item) -> Void
 
     private var isWorktree: Bool { if case .worktree = item.kind { true } else { false } }
@@ -455,9 +476,11 @@ private struct ItemRow: View {
             if !isShown, !isEmpty, item.usage.size > item.usage.frees + item.usage.frees / 10 {
                 Explained(text: "Deleting this gives you back \(bytes(item.usage.frees)).\n\nFinder shows \(bytes(item.usage.size)) because it also counts packages shared with your other projects. Those stay on disk.") { size }
             } else { size }
-            if !item.paths.isEmpty { OpenButton(path: place, showsTitle: false) }
-            if item.canDelete { Button("Clear out \(item.name)", systemImage: "trash") { delete(item) }.help("Clear out").disabled(isBusy) }
+            if !item.paths.isEmpty { OpenButton(path: place, showsTitle: false).disabled(stage != nil) }
+            if let stage { StageView(stage: stage) }
+            else if item.canDelete { Button("Clear out \(item.name)", systemImage: "trash") { delete(item) }.help("Clear out").frame(width: 28) }
         }
+        .opacity(stage == nil ? 1 : 0.6).animation(.smooth(duration: 0.2), value: stage)
         .buttonStyle(IconButtonStyle()).padding(.horizontal, 14).padding(.vertical, 9)
     }
 }
@@ -496,8 +519,9 @@ struct HistoryView: View {
             Spacer(minLength: 8)
             Text(bytes(entry.bytes)).monospacedDigit().foregroundStyle(.secondary)
             if entry.backup != nil {
-                if row.isRestored { Label("Back", systemImage: "checkmark").foregroundStyle(.green).frame(width: 96) }
-                else { Button("Bring Back") { Task { await model.bringBack(entry) } }.pointerStyle(.link).disabled(model.busy != nil).frame(width: 96) }
+                if let stage = model.stages[entry.id.uuidString] { StageView(stage: stage).frame(width: 96) }
+                else if row.isRestored { Label("Back", systemImage: "checkmark").foregroundStyle(.green).frame(width: 96) }
+                else { Button("Bring Back") { Task { await model.bringBack(entry) } }.pointerStyle(.link).frame(width: 96) }
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 9)

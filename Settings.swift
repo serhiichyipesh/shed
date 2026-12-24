@@ -58,9 +58,9 @@ struct SettingsView: View {
                     else if let skill {
                         AppPicker(title: "Add to…", verb: "Add", apps: skillTargets, note: { _ in "Teaches the AI to use the shed command, and to ask you before it deletes anything." }) { picked in
                             if !hasCommand { message = Command.install(); hasCommand = Command.isInstalled }
-                            Task { await tools.perform(picked.map { app in { addSkill("shed", from: skill, to: app) } }) }
+                            Task { await tools.perform("Skillsshed", picked.map { app in Job(lane: app) { addSkill("shed", from: skill, to: app) } }) }
                         }
-                        .disabled(tools.busy)
+                        .disabled(tools.stages["Skillsshed"] != nil)
                     }
                 } label: { Text("Shed skill for your AI"); Text("So you can say “clean up my Mac” or “which of my skills need an update?”") }
             } header: { Text("Terminal and agents") }
@@ -72,7 +72,7 @@ struct SettingsView: View {
             await model.setAutomatic(true)
         }
         .messageAlert(Binding(get: { message ?? model.message ?? tools.message }, set: { if $0 == nil { message = nil; model.message = nil; tools.message = nil } }))
-        .sheet(item: $incoming) { ImportView(items: $0.items, tools: tools) }
+        .sheet(item: $incoming) { ImportView(items: $0.items, add: add) }
     }
 
     private var time: Binding<Date> {
@@ -101,6 +101,16 @@ struct SettingsView: View {
         }
     }
 
+    private func add(_ items: [Import], keys: [String: String]) {
+        working = "Adding \(items.count) thing\(items.count == 1 ? "" : "s")…"
+        Task {
+            var added = 0
+            for task in items.map({ item in Task { await tools.perform(item.id, item.jobs(keys)) } }) { if await task.value { added += 1 } }
+            working = nil
+            if added == items.count { message = "Added everything. Restart open sessions to use it." }
+        }
+    }
+
     private func open() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.zip]
@@ -117,13 +127,13 @@ struct SettingsView: View {
 
 /// What a setup file would add, with a tick for each.
 private struct ImportView: View {
-    let items: [Import], tools: ToolsModel
+    let items: [Import], add: ([Import], [String: String]) -> Void
     @State private var picked: Set<String>
     @State private var keys: [String: String] = [:]
     @Environment(\.dismiss) private var dismiss
 
-    init(items: [Import], tools: ToolsModel) {
-        self.items = items; self.tools = tools
+    init(items: [Import], add: @escaping ([Import], [String: String]) -> Void) {
+        self.items = items; self.add = add
         _picked = State(initialValue: Set(items.filter(\.isPicked).map(\.id)))
     }
     private var chosen: [Import] { items.filter { picked.contains($0.id) } }
@@ -146,9 +156,8 @@ private struct ImportView: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Add \(picked.count)") {
-                    let keys = keys, chosen = chosen
                     dismiss()
-                    Task { await tools.perform(chosen.map { item in { item.install(keys) } }) }
+                    add(chosen, keys)
                 }
                 .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(picked.isEmpty || isMissingKeys)
             }
@@ -214,10 +223,10 @@ struct MenuView: View {
         let size = model.readySize
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                LiveShed(isWorking: model.busy != nil).frame(width: 44, height: 44)
+                LiveShed(isWorking: model.status != nil).frame(width: 44, height: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(bytes(model.free)) free").font(.headline).monospacedDigit()
-                    Text(model.busy ?? model.result?.components(separatedBy: ". ")[0] ?? (size > 0 ? "\(bytes(size)) can go" : "Nothing to clear out")).font(.callout).foregroundStyle(model.isLow && size > 0 ? .orange : .secondary).lineLimit(2)
+                    Text(model.status ?? model.result?.components(separatedBy: ". ")[0] ?? (size > 0 ? "\(bytes(size)) can go" : "Nothing to clear out")).font(.callout).foregroundStyle(model.isLow && size > 0 ? .orange : .secondary).lineLimit(2)
                 }
                 Spacer(minLength: 0)
             }
@@ -234,7 +243,7 @@ struct MenuView: View {
                     }
                     .controlSize(.large)
                 } else {
-                    Button { isAsking = true } label: { Text("Clear Out \(bytes(size))…").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).controlSize(.large).disabled(model.busy != nil)
+                    Button { isAsking = true } label: { Text("Clear Out \(bytes(size))…").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).controlSize(.large).disabled(model.isDeleting)
                 }
             }
             Divider()

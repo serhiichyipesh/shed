@@ -821,5 +821,16 @@ func selfTest() {
     precondition(Opener.all("/System/Applications/Calculator.app").map(\.name) == ["Calculator", "Finder"] && Opener.all("/bin/ls").map(\.name) == ["Finder"])
     precondition(!Opener.isProgram(root) && !Opener.isProgram(root + "/SKILL.md"))
     print("ok  schedule, code colors, Markdown")
-    print("ok  sorting, filters\nall passed")
+    print("ok  sorting, filters")
+
+    // Things changed at the same time must not undo each other.
+    Parked.file = root + "/together.json"
+    DispatchQueue.concurrentPerform(iterations: 40) { precondition(Parked.set("s\($0)", in: "App \($0 % 4)", to: ["n": $0]) == nil) }
+    precondition((0..<4).map { Parked.all("App \($0)").count } == [10, 10, 10, 10], "lost what was turned off")
+    let fine = Verdict(safety: .safe, reason: ""), place = Item(kind: .worktree(Worktree(path: "/w/a", main: "/repo"), nil), name: "a", detail: "", paths: ["/w/a"], verdict: fine)
+    func build(_ place: String) -> Item { Item(kind: .build(tree: place), name: place, detail: "", paths: [place + "/dist"], verdict: fine) }
+    precondition([place, build("/w/a"), build("/other")].map { CleanupModel.lane($0, in: [place]) } == ["/repo", "/repo", "/other"])
+    precondition(["Homebrew", "npm", "App", "Claude in x", "Claude"].map { Install(owner: $0, path: "/p").lane } == ["Homebrew", "npm", "/p", "Claude", "Claude"])
+    precondition(Harness.Package.npm("a").lane == "npm" && Harness.Package.cask("a").lane == "Homebrew")
+    print("ok  several at once\nall passed")
 }
