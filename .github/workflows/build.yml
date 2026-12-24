@@ -15,4 +15,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Shed
-          path: dist/Shed.dmg
+          path: |
+            dist/Shed.dmg
+            dist/Shed.zip
