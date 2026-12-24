@@ -4,7 +4,7 @@
 # ./build.sh app <dir>   only builds <dir>/Shed.app
 set -e
 cd "$(dirname "$0")"
-version=1.0.1
+version=1.1.0
 mode=${1:-install}
 bin=$(mktemp -d)
 trap 'rm -rf "$bin"' EXIT

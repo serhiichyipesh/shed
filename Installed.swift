@@ -18,7 +18,14 @@ final class ToolsModel {
     private(set) var logos = UserDefaults.standard.dictionary(forKey: "logos") as? [String: String] ?? [:]
     private(set) var isChecking = false
     private(set) var busy = false
-    var message: String?
+    /// What is being changed, by tool, update or offer.
+    private(set) var stages: [String: Stage] = [:]
+    var message: String? { get { Notice.shared.text } set { Notice.shared.text = newValue } }
+    private let lanes = Lanes()
+    private var scan: Task<Void, Never>?
+    private var isStale = false
+    /// Updated since the check began, so its result does not list them again.
+    private var updated: Set<String> = []
 
     private func sortOut() {
         pages = Dictionary(grouping: tools, by: \.kind).mapValues { tools in
@@ -29,22 +36,43 @@ final class ToolsModel {
         installed[.harness, default: []].formUnion(essentials.keys)
     }
 
+    /// Looks again. Asked while it is looking, it starts over, because something may have changed since.
     func refresh() async {
-        guard !busy else { return }
+        isStale = true
+        if let scan { return await scan.value }
         busy = true
-        essentials = await Task.detached { Dictionary(uniqueKeysWithValues: harnesses.filter(\.isEssential).compactMap { tool in tool.place.map { (tool.name, $0) } }) }.value
-        tools = await Task.detached { scanTools() }.value
-        busy = false
+        let task = Task {
+            while isStale {
+                isStale = false
+                let (essentials, tools) = await Task.detached { (Dictionary(uniqueKeysWithValues: harnesses.filter(\.isEssential).compactMap { tool in tool.place.map { (tool.name, $0) } }), scanTools()) }.value
+                withAnimation(self.tools.isEmpty ? nil : .smooth(duration: 0.3)) { self.essentials = essentials; self.tools = tools; tidy() }
+            }
+            scan = nil; busy = false
+        }
+        scan = task
+        await task.value
+    }
+
+    /// What went away since the last check-up needs no row there.
+    private func tidy() {
+        guard checkup != nil else { return }
+        checkup?.leftovers = left(tools)
+        // A tool that is off or gone needs no warning.
+        let on = Set(tools.filter { $0.installs.contains(where: \.enabled) }.map(\.id))
+        checkup?.flags.removeAll { !on.contains($0.tool.id) }
+        checkup?.updates.removeAll { updated.contains($0.id) }
     }
 
     /// Looks for updates online and reads the files of everything that is on. It takes a while, so it stays out of the way.
     func check() async {
         guard !isChecking, !tools.isEmpty else { return }
         isChecking = true
+        updated = []
         let tools = tools
         let (updates, flags) = await Task.detached(priority: .utility) { (findUpdates(tools), findFlags(tools)) }.value
         let accepted = acceptedFlags
         checkup = Checkup(updates: updates, flags: flags.flags.filter { !accepted.contains($0.id) }, leftovers: left(tools), checked: flags.checked)
+        tidy()
         isChecking = false
     }
     private func left(_ tools: [Tool]) -> [Leftover] { Dictionary(grouping: leftovers(tools)) { $0.tool.id }.values.map { Leftover(tool: $0[0].tool, installs: $0.map(\.install)) }.sorted { $0.tool.name < $1.tool.name } }
@@ -60,29 +88,29 @@ final class ToolsModel {
 
     func accept(_ flag: Flag) {
         acceptedFlags.insert(flag.id)
-        checkup?.flags.removeAll { $0.id == flag.id }
+        withAnimation(.smooth(duration: 0.3)) { checkup?.flags.removeAll { $0.id == flag.id } }
     }
 
-    func update(_ updates: [Update]) async {
-        let ready = updates.filter { $0.run != nil }, before = message
-        await perform(ready.map { update in { update.run?().map { "\(update.name): \($0)" } } })
-        // Ones that failed stay on the list.
-        if message == before { checkup?.updates.removeAll { update in ready.contains { $0.id == update.id } } } else { await check() }
+    /// Ones that fail stay on the list.
+    func update(_ update: Update) async {
+        guard let run = update.run else { return }
+        await perform(update.id, [Job(lane: update.lane) { run().map { "\(update.name): \($0)" } }]) { self.updated.insert(update.id) }
     }
 
-    func perform(_ actions: [@Sendable () -> String?]) async {
-        guard !busy else { return }
-        busy = true
-        let errors = await Task.detached { actions.compactMap { $0() } }.value
-        busy = false
+    /// Does all jobs of one thing and looks again. Other things can be busy at the same time.
+    @discardableResult
+    func perform(_ id: String, _ jobs: [Job], then: () -> Void = {}) async -> Bool {
+        guard stages[id] == nil, !jobs.isEmpty else { return false }
+        stages[id] = .working
+        var errors: [String] = []
+        for task in jobs.map({ job in Task { await lanes.run(job) } }) { if let error = await task.value { errors.append(error) } }
+        if errors.isEmpty { stages[id] = .done; then() }
+        async let seen: Void = showDone()
         await refresh()
-        if checkup != nil {
-            checkup?.leftovers = left(tools)
-            // A tool that is off or gone needs no warning.
-            let on = Set(tools.filter { $0.installs.contains(where: \.enabled) }.map(\.id))
-            checkup?.flags.removeAll { !on.contains($0.tool.id) }
-        }
-        if !errors.isEmpty { message = errors.joined(separator: "\n") }
+        if errors.isEmpty { await seen }
+        withAnimation(.smooth(duration: 0.3)) { stages[id] = nil }
+        Notice.shared.add(errors)
+        return errors.isEmpty
     }
 }
 
@@ -106,17 +134,17 @@ func pluginLogos(_ names: Set<String>, in offers: [Offer], repos: [String: Strin
     return found
 }
 
-extension Install {
-    /// "Claude in some-project" belongs to Claude.
-    var app: String { owner.components(separatedBy: " in ")[0] }
+struct Removal {
+    let name: String
+    /// By the id of the tool.
+    var parts: [(id: String, installs: [Install])]
+    var installs: [Install] { parts.flatMap(\.installs) }
 }
-
-struct Removal { let name: String, installs: [Install] }
 
 extension View {
     func removalAlert(_ pending: Binding<Removal?>, model: ToolsModel) -> some View {
         alert("Remove \(pending.wrappedValue?.name ?? "")?", isPresented: Binding(get: { pending.wrappedValue != nil }, set: { if !$0 { pending.wrappedValue = nil } }), presenting: pending.wrappedValue) { removal in
-            Button("Remove", role: .destructive) { Task { await model.perform(removal.installs.compactMap(\.remove)) } }
+            Button("Remove", role: .destructive) { for part in removal.parts { Task { await model.perform(part.id, part.installs.compactMap { install in install.remove.map { Job(lane: install.lane, run: $0) } }) } } }
             Button("Cancel", role: .cancel) {}
         } message: { removal in
             let notes = Dictionary(grouping: removal.installs, by: \.removal).map { note, installs in "\(Set(installs.map(\.owner)).sorted().joined(separator: ", ")): \(note)" }
@@ -174,16 +202,10 @@ struct InstalledView: View {
             if model.tools.isEmpty, model.busy { Loading(text: "Looking for your AI tools…") }
             else if shown.isEmpty { EmptyShed(title: search.isEmpty ? "No \(plural) yet" : "No matches", text: search.isEmpty ? "Find some in the marketplace." : "Try another word.", isLit: false) }
             else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 24) {
-                        ForEach(groups(shown), id: \.name) { group in
-                            VStack(alignment: .leading, spacing: 8) {
-                                if !group.name.isEmpty { Text(group.name).font(.title3.weight(.semibold)).padding(.horizontal, 10).accessibilityAddTraits(.isHeader) }
-                                LazyVGrid(columns: twoColumns, spacing: 2) { ForEach(group.tools, content: tile) }
-                            }
-                        }
-                    }
-                    .centeredColumn().padding(.vertical, 18)
+                let stages = model.stages, logos = model.logos, selected = selected
+                TileList(parts: groups(shown), id: \.name, margin: 18, gap: 24, items: \.tools, look: { look($0, stage: stages[$0.id], logo: logos[$0.name], isSelected: selected == $0.id) }, open: { self.selected = $0.id },
+                         menu: { tool in NSHostingMenu(rootView: ToolMenu(tool: tool, model: model, show: { self.selected = tool.id }) { pending = $0 }.labelStyle(.titleAndIcon)) }) { group in
+                    if !group.name.isEmpty { Text(group.name).font(.title3.weight(.semibold)).padding(.horizontal, 10).accessibilityAddTraits(.isHeader) }
                 }
                 .id(owner)
             }
@@ -193,32 +215,13 @@ struct InstalledView: View {
         .detailModal($selected, items: model.tools, message: $model.message) { $0.installs.contains { $0.contents != nil } } content: { ToolDetail(tool: $0, model: model) }
     }
 
-    private func tile(_ tool: Tool) -> some View {
-        let note = tool.installs.lazy.compactMap(\.note).first, isOff = !tool.installs.contains(where: \.enabled)
-        return Tile(title: tool.title, about: note ?? tool.summary, isSelected: selected == tool.id, isWarning: note != nil, action: { selected = tool.id }) {
-            ToolLogo(tool: tool, address: model.logos[tool.name]).opacity(isOff ? 0.45 : 1)
-        } badges: {
-            if kind != .harness {
-                HStack(spacing: 3) { ForEach(tool.owners, id: \.name) { BrandIcon(name: $0.name, fallback: "person.2", size: 13).opacity($0.isOn ? 0.85 : 0.3).help($0.isOn ? $0.name : "Off in \($0.name)") } }
-            }
-            if isOff { Text("Off").font(.caption2.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 1).background(.primary.opacity(0.1), in: .capsule) }
-        } trailing: { ToolMenu(tool: tool, model: model, show: { selected = tool.id }) { pending = $0 } }
-    }
-}
-
-/// The logo Shed knows, or else the one from the marketplace.
-private struct ToolLogo: View {
-    let tool: Tool, address: String?
-    @State private var image: NSImage?
-
-    var body: some View {
-        let wanted = tool.kind == .plugin && BrandIcon.image(tool.iconName) == nil ? address.flatMap { $0.isEmpty ? nil : $0 } : nil
-        Group {
-            if let wanted, let image = image ?? Logos.known(wanted) { Image(nsImage: image).resizable().scaledToFit().frame(width: 36, height: 36).clipShape(.rect(cornerRadius: 8)) }
-            else { BrandIcon(name: tool.iconName, fallback: tool.kind.symbol, size: 34) }
-        }
-        .frame(width: 40, height: 40).accessibilityHidden(true)
-        .task(id: wanted) { if let wanted, Logos.known(wanted) == nil { image = await Logos.load(wanted) } }
+    private func look(_ tool: Tool, stage: Stage?, logo: String?, isSelected: Bool) -> TileLook {
+        let note = tool.installs.lazy.compactMap(\.note).first
+        // The logo Shed knows, or else the one from the marketplace.
+        let address = tool.kind == .plugin && logo?.isEmpty == false && BrandIcon.image(tool.iconName) == nil ? logo : nil
+        return TileLook(title: tool.title, about: note ?? tool.summary, icon: tool.iconName, fallback: tool.kind.symbol, address: address,
+                        badges: kind == .harness ? [] : tool.owners.map { .init(name: $0.name, alpha: $0.isOn ? 0.85 : 0.3, tip: $0.isOn ? $0.name : "Off in \($0.name)") },
+                        isOff: !tool.installs.contains(where: \.enabled), isWarning: note != nil, isSelected: isSelected, stage: stage)
     }
 }
 
@@ -231,34 +234,31 @@ extension Tool {
     }
 }
 
-/// Everything you can do with an installed tool.
+/// The menu with everything you can do with an installed tool.
 private struct ToolMenu: View {
     let tool: Tool, model: ToolsModel
     let show: () -> Void, remove: (Removal) -> Void
 
     var body: some View {
-        Menu {
-            let many = tool.installs.count > 1, removable = tool.installs.filter { $0.remove != nil }
-            ForEach(tool.installs.indices, id: \.self) { index in
-                let install = tool.installs[index]
-                if let toggle = install.toggle {
-                    Button((install.enabled ? "Turn Off" : "Turn On") + (many ? " in \(install.owner)" : ""), systemImage: install.enabled ? "pause.circle" : "play.circle") { let on = !install.enabled; Task { await model.perform([{ toggle(on) }]) } }
+        let many = tool.installs.count > 1, removable = tool.installs.filter { $0.remove != nil }
+        ForEach(tool.installs.indices, id: \.self) { index in
+            let install = tool.installs[index]
+            if let toggle = install.toggle {
+                Button((install.enabled ? "Turn Off" : "Turn On") + (many ? " in \(install.owner)" : ""), systemImage: install.enabled ? "pause.circle" : "play.circle") { let on = !install.enabled; Task { await model.perform(tool.id, [Job(lane: install.lane) { toggle(on) }]) } }
+            }
+        }
+        Button(tool.kind == .harness || tool.kind == .hook ? "Show Details" : "Add to Other Apps…", systemImage: tool.kind == .harness || tool.kind == .hook ? "info.circle" : "plus.square.on.square", action: show)
+        if let path = tool.installs.lazy.compactMap(\.path).first { Menu("Open In", systemImage: "folder") { OpenItems(path: path) } }
+        if !removable.isEmpty {
+            Divider()
+            if removable.count > 1 {
+                Menu("Remove", systemImage: "trash") {
+                    ForEach(removable.indices, id: \.self) { index in Button("From \(removable[index].owner)…") { remove(Removal(name: tool.title, parts: [(tool.id, [removable[index]])])) } }
+                    Divider()
+                    Button("From All \(removable.count)…") { remove(Removal(name: tool.title, parts: [(tool.id, removable)])) }
                 }
-            }
-            Button(tool.kind == .harness || tool.kind == .hook ? "Show Details" : "Add to Other Apps…", systemImage: tool.kind == .harness || tool.kind == .hook ? "info.circle" : "plus.square.on.square", action: show)
-            if let path = tool.installs.lazy.compactMap(\.path).first { Menu("Open In", systemImage: "folder") { OpenItems(path: path) } }
-            if !removable.isEmpty {
-                Divider()
-                if removable.count > 1 {
-                    Menu("Remove", systemImage: "trash") {
-                        ForEach(removable.indices, id: \.self) { index in Button("From \(removable[index].owner)…") { remove(Removal(name: tool.title, installs: [removable[index]])) } }
-                        Divider()
-                        Button("From All \(removable.count)…") { remove(Removal(name: tool.title, installs: removable)) }
-                    }
-                } else { Button("Remove…", systemImage: "trash", role: .destructive) { remove(Removal(name: tool.title, installs: removable)) } }
-            }
-        } label: { Label("Options for \(tool.title)", systemImage: "ellipsis").frame(width: 18, height: 18) }
-        .labelStyle(.titleAndIcon).menuStyle(.button).buttonStyle(IconButtonStyle()).menuIndicator(.hidden).fixedSize().disabled(model.busy)
+            } else { Button("Remove…", systemImage: "trash", role: .destructive) { remove(Removal(name: tool.title, parts: [(tool.id, removable)])) } }
+        }
     }
 }
 
@@ -281,13 +281,13 @@ struct CheckView: View {
                             Card(items: found.flags, row: flag)
                         }
                         if !found.updates.isEmpty {
-                            let ready = found.updates.filter { $0.run != nil }
-                            SectionHead(title: "Updates") { if ready.count > 1 { Button("Update All \(ready.count)…") { confirm = ready }.pointerStyle(.link).disabled(model.busy) } }.padding(.top, 14)
+                            let ready = found.updates.filter { model.stages[$0.id] == nil && ($0.run != nil || $0.app != nil) }
+                            SectionHead(title: "Updates") { if ready.count > 1 { Button("Update All \(ready.count)…") { confirm = ready }.pointerStyle(.link) } }.padding(.top, 14)
                             Card(items: found.updates, row: update)
                         }
                         if !found.leftovers.isEmpty {
                             SectionHead(title: "Leftovers", about: "Empty folders, and settings of projects that are gone. They do nothing.") {
-                                Button("Remove All \(found.leftovers.count)…") { pending = Removal(name: "\(found.leftovers.count) leftovers", installs: found.leftovers.flatMap(\.installs)) }.pointerStyle(.link).disabled(model.busy)
+                                Button("Remove All \(found.leftovers.count)…") { pending = Removal(name: "\(found.leftovers.count) leftovers", parts: found.leftovers.map { ($0.id, $0.installs) }) }.pointerStyle(.link)
                             }
                             .padding(.top, 14)
                             Card(items: found.leftovers, row: leftover)
@@ -299,9 +299,15 @@ struct CheckView: View {
         }
         .toolbar { RefreshButton(isBusy: model.busy || model.isChecking) { await model.refresh(); await model.check() } }
         .alert(confirm.count == 1 ? "Update \(confirm[0].name)?" : "Update \(confirm.count) tools?", isPresented: Binding(get: { !confirm.isEmpty }, set: { if !$0 { confirm = [] } }), presenting: confirm) { updates in
-            Button("Update") { Task { await model.update(updates) } }
+            Button("Update") {
+                updates.compactMap(\.app).forEach(open)
+                for update in updates { Task { await model.update(update) } }
+            }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("Runs \($0.compactMap(\.command).joined(separator: "\n")).\n\nRestart open sessions afterwards.") }
+        } message: { updates in
+            let commands = updates.compactMap(\.command), apps = updates.filter { $0.app != nil }.map(\.name)
+            Text([commands.isEmpty ? "" : "Runs \(commands.joined(separator: "\n")).", apps.isEmpty ? "" : "Opens \(apps.formatted()) to update \(apps.count == 1 ? "itself" : "themselves").", commands.isEmpty ? "" : "Restart open sessions afterwards."].filter { !$0.isEmpty }.joined(separator: "\n\n"))
+        }
         .removalAlert($pending, model: model)
         .detailModal($selected, items: model.tools, message: $model.message) { $0.installs.contains { $0.contents != nil } } content: { ToolDetail(tool: $0, model: model) }
     }
@@ -312,10 +318,10 @@ struct CheckView: View {
             Image(systemName: isFine ? "checkmark.shield.fill" : "exclamationmark.shield.fill").font(.system(size: 34)).foregroundStyle(isFine ? .green : .red)
             VStack(alignment: .leading, spacing: 2) {
                 Text(isFine ? "No red flags" : found.flags.count == 1 ? "1 thing to look at" : "\(found.flags.count) things to look at").font(.title2.bold())
-                Text(model.isChecking ? "Checking again…" : model.busy ? "Working…" : "Read the files of \(found.checked) tools \(found.date.formatted(.relative(presentation: .named))). This is not a 100% guarantee.").foregroundStyle(.secondary)
+                Text(model.isChecking ? "Checking again…" : "Read the files of \(found.checked) tools \(found.date.formatted(.relative(presentation: .named))). This is not a 100% guarantee.").foregroundStyle(.secondary)
             }
             Spacer()
-            if model.isChecking || model.busy { ProgressView().controlSize(.small) }
+            if model.isChecking { ProgressView().controlSize(.small) }
         }
         .padding(.horizontal, 4)
     }
@@ -343,14 +349,17 @@ struct CheckView: View {
                 Text("\(update.from) → \(update.to)").font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 8)
-            if update.run != nil { Button("Update…") { confirm = [update] }.pointerStyle(.link).disabled(model.busy) }
+            if let stage = model.stages[update.id] { StageView(stage: stage) }
+            else if update.run != nil { Button("Update…") { confirm = [update] }.pointerStyle(.link) }
             else {
                 Text("Updates itself").font(.callout).foregroundStyle(.secondary)
-                if let path = update.path { Button("Open App") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }.pointerStyle(.link) }
+                if let path = update.app { Button("Open App") { open(path) }.pointerStyle(.link) }
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
     }
+
+    private func open(_ app: String) { NSWorkspace.shared.open(URL(fileURLWithPath: app)) }
 
     private func leftover(_ leftover: ToolsModel.Leftover) -> some View {
         HStack(spacing: 12) {
@@ -361,7 +370,8 @@ struct CheckView: View {
             }
             Spacer(minLength: 8)
             Text(leftover.installs.map(\.owner).joined(separator: ", ")).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-            Button("Remove \(leftover.tool.title)", systemImage: "trash") { pending = Removal(name: leftover.tool.title, installs: leftover.installs) }.buttonStyle(IconButtonStyle()).help("Remove").disabled(model.busy)
+            if let stage = model.stages[leftover.id] { StageView(stage: stage) }
+            else { Button("Remove \(leftover.tool.title)", systemImage: "trash") { pending = Removal(name: leftover.tool.title, parts: [(leftover.id, leftover.installs)]) }.buttonStyle(IconButtonStyle()).help("Remove").frame(width: 28) }
         }
         .padding(.horizontal, 14).padding(.vertical, 7)
     }

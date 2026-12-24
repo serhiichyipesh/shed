@@ -10,7 +10,11 @@ enum Parked {
 
     static func all(_ place: String) -> [String: [String: Any]] { json(file)?[place] as? [String: [String: Any]] ?? [:] }
 
+    /// Several apps can be changed at once, and they share this file.
+    private static let lock = NSLock()
+
     static func set(_ name: String, in place: String, to entry: [String: Any]?) -> String? {
+        lock.lock(); defer { lock.unlock() }
         var root = json(file) ?? [:]
         // A file that cannot be read must not be replaced: it holds what was turned off.
         if json(file) == nil, files.fileExists(atPath: file) { return "Could not read \(file), nothing changed" }
