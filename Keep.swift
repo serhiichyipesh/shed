@@ -114,7 +114,8 @@ func testKeeping(main: String, path: String, git run: (String, [String]) -> Stri
     func read(_ name: String) -> String? { try? String(contentsOfFile: "\(path)/\(name)", encoding: .utf8) }
     write("one", path + "/a.txt"); write("two", path + "/b.txt")
     _ = run(path, ["add", "-A"]); _ = run(path, ["commit", "-qm", "files"])
-    // A change, a staged new file, a new file, a deleted file and an ignored secret.
+    // A change, a staged new file, a new file, a deleted file, and ignored files that exist nowhere else.
+    write("rows", path + "/data/deep/local.db"); write("x", path + "/node_modules/x.js")
     write("changed", path + "/a.txt"); write("staged", path + "/s.txt"); _ = run(path, ["add", "s.txt"])
     write("new", path + "/deep/n.txt"); try! files.removeItem(atPath: path + "/b.txt"); write("K=1", path + "/.env.local")
     let before = run(path, ["status", "--porcelain"]), tree = linkedWorktrees(main)[0]
@@ -126,6 +127,7 @@ func testKeeping(main: String, path: String, git run: (String, [String]) -> Stri
     let problem = putBack(entry)
     precondition(problem == nil, problem ?? "")
     precondition(read("a.txt") == "changed" && read("s.txt") == "staged" && read("deep/n.txt") == "new" && read("b.txt") == nil && read(".env.local") == "K=1")
+    precondition(read("data/deep/local.db") == "rows" && read("node_modules/x.js") == nil, "ignored files did not come back")
     precondition(run(path, ["branch", "--show-current"]) == "feat" && run(path, ["status", "--porcelain"]).components(separatedBy: "\n").count == 4, run(path, ["status", "--porcelain"]))
     precondition(putBack(entry) != nil, "restored over existing files")
 

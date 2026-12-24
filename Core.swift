@@ -562,7 +562,9 @@ func selfTest() {
     }
     func write(_ text: String, _ file: String) { try! text.write(toFile: file, atomically: true, encoding: .utf8) }
     _ = must(git(main, "init", "-q", "-b", "main"))
-    write(".env.local\n", main + "/.git/info/exclude")
+    write(".env.local\n*.db\n*.log\ndata/\nnode_modules/\ndist/\n", main + "/.git/info/exclude")
+    write("{}", main + "/package.json")
+    _ = must(git(main, "add", "package.json"))
     _ = commit(main)
     _ = must(git(main, "worktree", "add", "-q", "-b", "feat", path))
     let head = commit(path)
@@ -589,9 +591,27 @@ func selfTest() {
     check("own env file", .review, merged)
     write("A=1", main + "/.env.local")
     check("same env file as main", .safe, merged)
+    let item = Item(kind: .worktree(tree, merged), name: "feat", detail: "", paths: [path], verdict: Verdict(safety: .safe, reason: ""))
+    func make(_ file: String) {
+        try! FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        write("x", file)
+    }
+    func remove(_ file: String) { try! FileManager.default.removeItem(atPath: file) }
+    for name in ["node_modules/a/i.js", "dist/a.js", "debug.log", "old/node_modules/a.js"] { make("\(path)/\(name)") }
+    check("only what a build makes again", .safe, merged)
+    make(path + "/local.db")
+    check("own ignored file", .review, merged)
+    precondition(deleteSafe(item) != nil && FileManager.default.fileExists(atPath: path + "/local.db"), "deleted an ignored file")
+    remove(path + "/local.db")
+    make(path + "/data/a")
+    check("own file in an ignored folder", .review, merged)
+    make(main + "/data/a"); make(main + "/data/b")
+    check("main has the same file", .safe, merged)
+    make(path + "/scratch/dist/a.js")
+    check("dist with no project next to it", .review, merged)
+    remove(path + "/scratch")
     write("x", path + "/new.txt")
     check("uncommitted file", .review, merged)
-    let item = Item(kind: .worktree(tree, merged), name: "feat", detail: "", paths: [path], verdict: Verdict(safety: .safe, reason: ""))
     precondition(deleteSafe(item) != nil && FileManager.default.fileExists(atPath: path), "deleted unsaved work")
     try! FileManager.default.removeItem(atPath: path + "/new.txt")
     precondition(deleteSafe(item) == nil && !FileManager.default.fileExists(atPath: path), "did not delete")
