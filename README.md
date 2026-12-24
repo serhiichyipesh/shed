@@ -8,7 +8,7 @@ Coding agents make a new worktree for every task. Each one brings its own `node_
 
 ## Install
 
-**Homebrew** (builds it on your Mac, so macOS opens it without a warning; needs Xcode or its Command Line Tools)
+**Homebrew**
 
 ```sh
 brew install serhiichyipesh/tap/shed
@@ -78,7 +78,7 @@ Shed has no account, no server and no tracking. It goes online to read the store
 ./build.sh dmg    # dist/Shed.dmg for Apple silicon and Intel
 ```
 
-It is plain Swift and SwiftUI, without dependencies and without an Xcode project. See [CONTRIBUTING.md](CONTRIBUTING.md).
+You need Xcode 26 or newer. It is plain Swift and SwiftUI, without dependencies and without an Xcode project. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

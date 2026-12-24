@@ -1,6 +1,6 @@
 #!/bin/sh
 # ./build.sh             builds, tests and installs to ~/Applications
-# ./build.sh dmg         builds for Apple silicon and Intel, and writes dist/Shed.dmg
+# ./build.sh dmg         builds for Apple silicon and Intel, and writes dist/Shed.dmg and Shed.zip
 # ./build.sh app <dir>   only builds <dir>/Shed.app
 set -e
 cd "$(dirname "$0")"
@@ -59,8 +59,9 @@ case $mode in
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
     echo "Installed: $app" ;;
   dmg)
-    ln -s /Applications "$out/Applications"
     mkdir -p dist
+    ditto -c -k --keepParent "$app" dist/Shed.zip # For Homebrew.
+    ln -s /Applications "$out/Applications"
     hdiutil create -quiet -volname Shed -srcfolder "$out" -format UDZO -ov dist/Shed.dmg
-    shasum -a 256 dist/Shed.dmg ;;
+    shasum -a 256 dist/Shed.dmg dist/Shed.zip ;;
 esac
