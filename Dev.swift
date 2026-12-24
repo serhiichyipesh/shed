@@ -10,6 +10,27 @@ private let builders: [String: [String]] = [
     "target": ["Cargo.toml"], ".build": ["Package.swift"], "Pods": ["Podfile"], ".venv": ["pyproject.toml", "requirements.txt"],
 ]
 
+/// Also made again, but too loosely named to clear out on its own. These only go together with their worktree.
+private let projects = ["package.json", "Cargo.toml", "pyproject.toml", "setup.py", "Package.swift", "build.gradle", "build.gradle.kts", "CMakeLists.txt"]
+private let outputs: [String: [String]] = [
+    "dist": projects, "build": projects, "out": projects, "coverage": projects, "venv": ["pyproject.toml", "requirements.txt"],
+    "__pycache__": [], ".pytest_cache": [], ".mypy_cache": [], ".ruff_cache": [],
+]
+
+/// Whether an ignored file or folder, as git names it (a folder ends in "/"), can go with its worktree without anyone missing it.
+func isRemade(_ name: String, in tree: String) -> Bool {
+    let path = "\(tree)/\(name)" as NSString, last = path.lastPathComponent
+    let isFolder = name.hasSuffix("/")
+    if !isFolder {
+        if [".DS_Store", ".coverage", ".eslintcache"].contains(last) || last.hasSuffix(".log") || last.hasSuffix(".tsbuildinfo") { return true }
+        if last == "next-env.d.ts" { return files.fileExists(atPath: "\(path.deletingLastPathComponent)/package.json") }
+        // A linked folder, like node_modules shared with the main copy, is listed as a file.
+        guard (try? files.attributesOfItem(atPath: path as String))?[.type] as? FileAttributeType == .typeSymbolicLink else { return false }
+    }
+    guard let needs = builders[last] ?? outputs[last] else { return false }
+    return needs.isEmpty || needs.contains { files.fileExists(atPath: "\(path.deletingLastPathComponent)/\($0)") }
+}
+
 /// The ones git ignores as a whole. Anything else could be someone's work.
 func regenerable(_ folders: [String], in tree: String) -> [String] {
     let good = folders.filter { folder in

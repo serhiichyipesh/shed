@@ -6,7 +6,7 @@ import Foundation
 struct Backup: Codable {
     var main: String, path: String, head: String, branch: String?, ref: String
     var hasChanges = false
-    /// Where its ignored .env files were copied, because git does not keep those.
+    /// Where the ignored files that exist nowhere else were copied, because git does not keep those.
     var env: String?
 }
 
@@ -43,8 +43,31 @@ enum History {
     static func markRestored(_ id: UUID) { write(Line(restored: id)) }
 }
 
-/// Copies of .env files can hold keys, so only this user can read the folder.
+/// Ignored files can hold keys, so only this user can read the folder.
 nonisolated(unsafe) var envBackups = "\(home)/Library/Application Support/Shed/Worktree files"
+
+/// The ignored files of a worktree that no build makes again and the main copy does not have. They would go with the folder.
+/// nil when git could not list them.
+func onlyHere(_ tree: Worktree) -> [String]? {
+    func ignored(_ args: String...) -> [String]? {
+        let result = run(["/usr/bin/git", "-C", tree.path, "ls-files", "-z", "--others", "--ignored", "--exclude-standard"] + args)
+        return result.ok ? result.out.components(separatedBy: "\0").filter { !$0.isEmpty } : nil
+    }
+    func isSame(_ name: String) -> Bool { files.contentsEqual(atPath: "\(tree.path)/\(name)", andPath: "\(tree.main)/\(name)") }
+    func isMade(_ name: String) -> Bool {
+        var folder = ""
+        return name.split(separator: "/").dropLast().contains { folder += "\($0)/"; return isRemade(folder, in: tree.path) } || isRemade(name, in: tree.path)
+    }
+    guard let top = ignored("--directory", "--no-empty-directory") else { return nil }
+    var found: [String] = []
+    for name in top where !isRemade(name, in: tree.path) && !isSame(name) {
+        guard name.hasSuffix("/") else { found.append(name); continue }
+        // A folder with nothing tracked comes as one entry, so look at what is in it.
+        guard let inside = ignored("--", ":(literal)\(name)") else { return nil }
+        found += inside.filter { !isMade($0) && !isSame($0) }
+    }
+    return found
+}
 
 /// Saves everything in a worktree without changing it. Its files are read into a second index, so git's own state stays as it is.
 func saveWork(_ tree: Worktree) -> (backup: Backup?, error: String?) {
@@ -64,9 +87,8 @@ func saveWork(_ tree: Worktree) -> (backup: Backup?, error: String?) {
     guard git(tree.main, "update-ref", ref, commit).ok else { return (nil, "git could not save its changes") }
 
     var backup = Backup(main: tree.main, path: tree.path, head: head, branch: tree.branch, ref: ref, hasChanges: !changes.isEmpty)
-    let ignored = git(tree.path, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
-    guard ignored.ok else { return (nil, "git could not list its files") }
-    for name in ignored.out.components(separatedBy: "\0") where (name as NSString).lastPathComponent.hasPrefix(".env") && !name.hasSuffix("/") {
+    guard let ignored = onlyHere(tree) else { return (nil, "git could not list its files") }
+    for name in ignored {
         let target = "\(envBackups)/\(id)/\(name)"
         do {
             try FileManager.default.createDirectory(atPath: (target as NSString).deletingLastPathComponent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -95,8 +117,11 @@ func putBack(_ entry: Deleted) -> String? {
         guard git(backup.path, "read-tree", "-u", "--reset", backup.ref).ok, git(backup.path, "reset", "-q").ok else { return "It is back, but its uncommitted changes are not. They are saved in \(backup.ref)." }
     }
     if let env = backup.env {
-        for case let name as String in files.enumerator(atPath: env) ?? .init() where !isDirectory("\(env)/\(name)") {
-            guard (try? files.copyItem(atPath: "\(env)/\(name)", toPath: "\(backup.path)/\(name)")) != nil else { return "It is back, but not its \(name). A copy is in \(env)." }
+        for case let name as String in files.enumerator(atPath: env) ?? .init() {
+            let from = "\(env)/\(name)", to = "\(backup.path)/\(name)"
+            // Folders are made one by one, because one with nothing tracked in it did not come back with git.
+            let isFolder = (try? files.attributesOfItem(atPath: from))?[.type] as? FileAttributeType == .typeDirectory
+            guard (try? isFolder ? files.createDirectory(atPath: to, withIntermediateDirectories: true) : files.copyItem(atPath: from, toPath: to)) != nil else { return "It is back, but not its \(name). A copy is in \(env)." }
         }
     }
     History.markRestored(entry.id)
@@ -114,7 +139,8 @@ func testKeeping(main: String, path: String, git run: (String, [String]) -> Stri
     func read(_ name: String) -> String? { try? String(contentsOfFile: "\(path)/\(name)", encoding: .utf8) }
     write("one", path + "/a.txt"); write("two", path + "/b.txt")
     _ = run(path, ["add", "-A"]); _ = run(path, ["commit", "-qm", "files"])
-    // A change, a staged new file, a new file, a deleted file and an ignored secret.
+    // A change, a staged new file, a new file, a deleted file, and ignored files that exist nowhere else.
+    write("rows", path + "/data/deep/local.db"); write("x", path + "/node_modules/x.js")
     write("changed", path + "/a.txt"); write("staged", path + "/s.txt"); _ = run(path, ["add", "s.txt"])
     write("new", path + "/deep/n.txt"); try! files.removeItem(atPath: path + "/b.txt"); write("K=1", path + "/.env.local")
     let before = run(path, ["status", "--porcelain"]), tree = linkedWorktrees(main)[0]
@@ -126,6 +152,7 @@ func testKeeping(main: String, path: String, git run: (String, [String]) -> Stri
     let problem = putBack(entry)
     precondition(problem == nil, problem ?? "")
     precondition(read("a.txt") == "changed" && read("s.txt") == "staged" && read("deep/n.txt") == "new" && read("b.txt") == nil && read(".env.local") == "K=1")
+    precondition(read("data/deep/local.db") == "rows" && read("node_modules/x.js") == nil, "ignored files did not come back")
     precondition(run(path, ["branch", "--show-current"]) == "feat" && run(path, ["status", "--porcelain"]).components(separatedBy: "\n").count == 4, run(path, ["status", "--porcelain"]))
     precondition(putBack(entry) != nil, "restored over existing files")
 
