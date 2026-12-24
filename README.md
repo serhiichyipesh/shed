@@ -69,14 +69,14 @@ A worktree counts as finished only when **all** of this is true:
 - its pull request is merged
 - everything in it is committed
 - no program is using it
-- it has no `.env` file that differs from your main copy
+- every ignored file in it is also in your main copy, or can be made again (`node_modules`, `dist` and other build output, caches and logs)
 
 If Shed cannot check one of these, the worktree stays.
 
 ![Finished worktrees at the top, unfinished ones below](docs/worktrees.png)
 
 > [!TIP]
-> Cleared out the wrong one? **History** brings a worktree back, with the changes you had not committed.
+> Cleared out the wrong one? **History** brings a worktree back, with the changes you had not committed and the ignored files that existed nowhere else.
 
 ### From the menu bar
 

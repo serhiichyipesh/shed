@@ -305,12 +305,9 @@ func judge(_ tree: Worktree, prs: [PR]?, open: Set<String>?, others: [Worktree])
     if let inner = entries.map({ String($0.dropFirst(3)) }).first(where: { $0.hasSuffix("/") && FileManager.default.fileExists(atPath: "\(tree.path)/\($0).git") }) {
         return review("has another repo inside, \(inner.dropLast())")
     }
-    // Ignored files vanish with the folder, so keep secrets that exist nowhere else.
-    let ownEnv = entries.map { String($0.dropFirst(3)) }.first {
-        ($0 as NSString).lastPathComponent.hasPrefix(".env")
-            && !FileManager.default.contentsEqual(atPath: "\(tree.path)/\($0)", andPath: "\(tree.main)/\($0)")
-    }
-    if let ownEnv { return review("its \(ownEnv) differs from the main copy") }
+    // Ignored files vanish with the folder, so keep the ones that exist nowhere else.
+    guard let ignored = onlyHere(tree) else { return Verdict(safety: .review, reason: "Git could not read it") }
+    if let first = ignored.first { return review("its \(first) is only here") }
     return Verdict(safety: .safe, reason: prText, prState: merged.state, url: merged.url)
 }
 
