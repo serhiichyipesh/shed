@@ -219,6 +219,8 @@ func editCodex(_ codex: String, _ edit: (String) -> String) -> String? {
 
 // MARK: Scan
 
+func silentText(_ app: String) -> String { "\(app) did not answer, so some of its items may be missing." }
+
 /// The `description:` text from a skill's or agent's front matter.
 func summary(_ file: String) -> String {
     guard let text = try? String(contentsOfFile: file, encoding: .utf8) else { return "" }
@@ -231,7 +233,8 @@ func summary(_ file: String) -> String {
     return ((isBlock ? [] : [first]) + rest).filter { !$0.isEmpty }.joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
 }
 
-func scanTools() -> [Tool] {
+/// Without `askApps` it is only what is on disk, which is quick. `silent` hears of each AI app that did not answer.
+func scanTools(askApps: Bool = true, silent: (String) -> Void = { FileHandle.standardError.write(Data("shed: \(silentText($0))\n".utf8)) }) -> [Tool] {
     var found: [String: Tool] = [:]
     func add(_ kind: Tool.Kind, _ name: String, _ summary: String = "", _ install: Install) {
         var tool = found[kind.rawValue + name] ?? Tool(kind: kind, name: name)
@@ -240,6 +243,14 @@ func scanTools() -> [Tool] {
         found[tool.id] = tool
     }
     let claude = commands("claude").first, codex = commands("codex").first
+    var quiet: Set<String> = []
+    func ask(_ app: String, _ args: [String]) -> Data {
+        // One that did not answer is not asked again, so it costs one wait and not two.
+        guard askApps, !quiet.contains(app) else { return Data() }
+        let result = run(args, cwd: home, timeout: 20)
+        if !result.ok { quiet.insert(app); silent(app) }
+        return Data(result.out.utf8)
+    }
     let codexText = (try? String(contentsOfFile: codexConfig, encoding: .utf8)) ?? ""
 
     // Harnesses
@@ -326,7 +337,7 @@ func scanTools() -> [Tool] {
         }
     }
     var codexPlugins: [[String: Any]] = []
-    if let codex, let root = try? JSONSerialization.jsonObject(with: Data(run([codex, "plugin", "list", "--json"], cwd: home).out.utf8)) as? [String: Any] {
+    if let codex, let root = try? JSONSerialization.jsonObject(with: ask("Codex", [codex, "plugin", "list", "--json"])) as? [String: Any] {
         codexPlugins = root["installed"] as? [[String: Any]] ?? []
     }
     let pluginTurnOff = "It is built in, so it gets turned off instead. You can turn it on again under Plugins."
@@ -336,7 +347,7 @@ func scanTools() -> [Tool] {
             return (config["mcpServers"] as? [String: Any] ?? config)[server] != nil
         }?["pluginId"] as? String
     }
-    if let codex, let list = try? JSONSerialization.jsonObject(with: Data(run([codex, "mcp", "list", "--json"], cwd: home).out.utf8)) as? [[String: Any]] {
+    if let codex, let list = try? JSONSerialization.jsonObject(with: ask("Codex", [codex, "mcp", "list", "--json"])) as? [[String: Any]] {
         for server in list {
             guard let name = server["name"] as? String else { continue }
             var about = describe(server["transport"])
@@ -418,7 +429,7 @@ func scanTools() -> [Tool] {
         (plugin["version"] as? String).flatMap { $0 == "unknown" ? nil : [Fact(label: "Version", value: $0)] } ?? []
     }
     func from(_ id: String) -> String { "From \(id.components(separatedBy: "@").last ?? "")" }
-    if let claude, let list = try? JSONSerialization.jsonObject(with: Data(run([claude, "plugin", "list", "--json"], cwd: home).out.utf8)) as? [[String: Any]] {
+    if let claude, let list = try? JSONSerialization.jsonObject(with: ask("Claude", [claude, "plugin", "list", "--json"])) as? [[String: Any]] {
         for plugin in list {
             guard let id = plugin["id"] as? String else { continue }
             let scope = plugin["scope"] as? String

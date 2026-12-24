@@ -18,6 +18,8 @@ final class ToolsModel {
     private(set) var logos = UserDefaults.standard.dictionary(forKey: "logos") as? [String: String] ?? [:]
     private(set) var isChecking = false
     private(set) var busy = false
+    /// What is on disk is shown, and the AI apps have yet to answer.
+    private(set) var isAsking = false
     /// What is being changed, by tool, update or offer.
     private(set) var stages: [String: Stage] = [:]
     var message: String? { get { Notice.shared.text } set { Notice.shared.text = newValue } }
@@ -42,15 +44,31 @@ final class ToolsModel {
         if let scan { return await scan.value }
         busy = true
         let task = Task {
+            // The first time, what is on disk is shown at once, because an AI app can be slow to answer.
+            if tools.isEmpty {
+                isAsking = true
+                await look(askApps: false)
+            }
             while isStale {
                 isStale = false
-                let (essentials, tools) = await Task.detached { (Dictionary(uniqueKeysWithValues: harnesses.filter(\.isEssential).compactMap { tool in tool.place.map { (tool.name, $0) } }), scanTools()) }.value
-                withAnimation(self.tools.isEmpty ? nil : .smooth(duration: 0.3)) { self.essentials = essentials; self.tools = tools; tidy() }
+                await look(askApps: true)
+                isAsking = false
             }
             scan = nil; busy = false
         }
         scan = task
         await task.value
+    }
+
+    private func look(askApps: Bool) async {
+        let (essentials, tools, silent) = await Task.detached {
+            var silent: [String] = []
+            let essentials = Dictionary(uniqueKeysWithValues: harnesses.filter(\.isEssential).compactMap { tool in tool.place.map { (tool.name, $0) } })
+            let tools = scanTools(askApps: askApps) { silent.append($0) }
+            return (essentials, tools, silent)
+        }.value
+        withAnimation(self.tools.isEmpty ? nil : .smooth(duration: 0.3)) { self.essentials = essentials; self.tools = tools; tidy() }
+        Notice.shared.add(silent.map(silentText).filter { message?.contains($0) != true })
     }
 
     /// What went away since the last check-up needs no row there.
@@ -199,7 +217,7 @@ struct InstalledView: View {
                 .scrollIndicators(.never).frame(maxWidth: 860).frame(height: 32).padding(.bottom, 10)
             }
             Divider()
-            if model.tools.isEmpty, model.busy { Loading(text: "Looking for your AI tools…") }
+            if shown.isEmpty, model.isAsking || model.tools.isEmpty && model.busy { Loading(text: "Looking for your AI tools…") }
             else if shown.isEmpty { EmptyShed(title: search.isEmpty ? "No \(plural) yet" : "No matches", text: search.isEmpty ? "Find some in the marketplace." : "Try another word.", isLit: false) }
             else {
                 let stages = model.stages, logos = model.logos, selected = selected

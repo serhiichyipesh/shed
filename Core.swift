@@ -19,7 +19,14 @@ func run(_ args: [String], cwd: String? = nil, errors: Bool = false, timeout: Ti
     process.standardOutput = pipe
     process.standardError = errors ? pipe : FileHandle.nullDevice
     do { try process.run() } catch { return (false, "") }
-    if let timeout { DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { if process.isRunning { process.terminate() } } }
+    // shortcut: a program it started could still hold the pipe open, kill the whole group if one ever does.
+    if let timeout {
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+            guard process.isRunning else { return }
+            process.terminate()
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+        }
+    }
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
     return (process.terminationStatus == 0, String(decoding: data, as: UTF8.self))
@@ -624,6 +631,10 @@ func selfTest() {
     try! FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-4 * day)], ofItemAtPath: old)
     precondition(isStaleTemp(old, open: []) && !isStaleTemp(old, open: [old]) && !isStaleTemp(old, open: nil))
     print("ok  delete, branch kept, temp age")
+
+    let asked = Date()
+    precondition(!run(["/bin/sh", "-c", "trap '' TERM; exec sleep 30"], timeout: 1).ok && Date().timeIntervalSince(asked) < 10, "a program that does not answer was waited for")
+    print("ok  time limit")
 
     testSwitches(root: root)
     testSetup(root: root)
