@@ -60,7 +60,7 @@ case $mode in
     echo "Installed: $app" ;;
   dmg)
     mkdir -p dist
-    ditto -c -k --keepParent "$app" dist/Shed.zip # For Homebrew.
+    ditto -c -k --norsrc --noextattr --keepParent "$app" dist/Shed.zip # For Homebrew. Extra files would break the signature.
     ln -s /Applications "$out/Applications"
     hdiutil create -quiet -volname Shed -srcfolder "$out" -format UDZO -ov dist/Shed.dmg
     shasum -a 256 dist/Shed.dmg dist/Shed.zip ;;
