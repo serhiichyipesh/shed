@@ -1,0 +1,16 @@
+AI brand icons (claude, claudecode, codex, openai, cursor, gemini, antigravity, opencode, kimi, grok, windsurf,
+githubcopilot, devin, goose, amp, pi, mcp, huggingface): @lobehub/icons-static-svg, MIT License, Copyright (c) LobeHub.
+vscode: devicon, MIT License, Copyright (c) 2015 konpa.
+git-*: lucide, ISC License, Copyright (c) Lucide Contributors.
+codemie: codemie-ai/codemie-ui. auggie: augmentcode.com.
+The other icons: simple-icons, CC0 1.0, some filled with their brand color. Logos are trademarks of their owners.
+
+macOS misreads compact arc flags in SVG paths ("a1 1 0 011 1"). Write them apart ("a1 1 0 0 1 1 1") when adding a logo.
+
+Added later: cline, deepseek, junie, kiro, lmstudio, meta, mistral, ollama, qwen, trae from @lobehub/icons-static-svg (MIT);
+androidstudio, vscodium and the JetBrains logos from devicon (MIT); ghostty and warp from simple-icons (CC0 1.0).
+nodejs, python, docker, git, gitlab, bun from devicon (MIT); deno, ffmpeg and tmux from simple-icons (CC0 1.0).
+mise, jq, fd, fzf, rtk, codegraph, ast-grep, aider, orbstack, droid (Factory), conductor: each project's own site or repository.
+codegraph is redrawn in one color and fzf is cropped, so they read at small sizes. ripgrep has no logo.
+grokbot: the icon of xAI's Grok Bot app.
+gradle, rust and android from simple-icons (CC0 1.0). The line-* icons were drawn for Shed.
