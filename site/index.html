@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shed: clear out what coding agents leave behind</title>
+  <meta name="description" content="A native Mac app that finds the worktrees, build folders and caches coding agents leave behind, checks that the work is merged, and clears them out. Open source.">
+  <link rel="canonical" href="https://serhiichyipesh.github.io/shed/">
+  <meta name="theme-color" content="#161617">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Shed">
+  <meta property="og:url" content="https://serhiichyipesh.github.io/shed/">
+  <meta property="og:title" content="Shed: clear out what coding agents leave behind">
+  <meta property="og:description" content="A native Mac app that finds the worktrees, build folders and caches coding agents leave behind, checks that the work is merged, and clears them out. Open source.">
+  <meta property="og:image" content="https://serhiichyipesh.github.io/shed/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="A neon outline of a shed with a pile of worktrees inside">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="preload" href="recursive.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav aria-label="Main">
+  <a class="name" href="#shed">Shed</a>
+  <a href="#install">Install</a>
+  <a href="#terminal">Terminal</a>
+  <a href="https://github.com/serhiichyipesh/shed">GitHub</a>
+</nav>
+
+<main>
+  <div class="shed" id="shed">
+    <svg class="tube roof" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 100L50 0L100 100"/></svg>
+    <svg class="tube walls" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0V100H100V0"/></svg>
+    <div class="inside">
+      <h1>Clear out what your <br>coding agents leave behind</h1>
+      <p class="intro">Agents make a new worktree for every task, and nobody deletes it after the merge. Shed is a Mac app that finds the finished ones and clears them out. You can bring them back.</p>
+      <div class="get">
+        <div class="command">
+          <svg viewBox="0 0 12 18" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l7 7-7 7"/></svg>
+          <code>brew install serhiichyipesh/tap/shed</code>
+          <button type="button" data-copy="brew install serhiichyipesh/tap/shed" aria-label="Copy the Homebrew command">Copy</button>
+        </div>
+        <a class="button light" href="https://github.com/serhiichyipesh/shed/releases/latest/download/Shed.dmg">Download for Mac</a>
+      </div>
+      <p class="note muted">The download is not notarized by Apple. <a href="#install">How to open it</a></p>
+      <div class="sort">
+        <p id="state" role="status">9 example worktrees. The 6 amber ones are finished.</p>
+        <button type="button" id="clear" hidden>Clear out 14.6 GB</button>
+      </div>
+      <ul class="pile" aria-label="Example worktrees">
+        <li style="--wide-x:0;--wide-y:0;--wide-w:5;--wide-h:2;--slim-x:0;--slim-y:0;--slim-w:5;--slim-h:2;--left:0;--slim-left:0"><div><b>feat/gift-cards</b><span>2.6 GB, PR open</span></div></li>
+        <li class="done" style="--wide-x:5;--wide-y:0;--wide-w:8;--wide-h:2;--slim-x:5;--slim-y:0;--slim-w:7;--slim-h:2;--left:0;--slim-left:0;--go:0.31s"><div><b>feat/checkout-redesign</b><span>3.4 GB, merged</span></div></li>
+        <li class="done" style="--wide-x:13;--wide-y:0;--wide-w:4;--wide-h:1;--slim-x:1;--slim-y:6;--slim-w:5;--slim-h:1;--left:0;--slim-left:0;--go:0.36s"><div><b>fix/wind-units</b><span>1.9 GB, merged</span></div></li>
+        <li style="--wide-x:17;--wide-y:0;--wide-w:6;--wide-h:1;--slim-x:5;--slim-y:2;--slim-w:7;--slim-h:1;--left:0;--slim-left:0"><div><b>try/radar-layer</b><span>1.7 GB, not committed</span></div></li>
+        <li class="done" style="--wide-x:13;--wide-y:1;--wide-w:9;--wide-h:1;--slim-x:5;--slim-y:3;--slim-w:7;--slim-h:1;--left:0;--slim-left:0;--go:0.29s"><div><b>chore/upgrade-react</b><span>2.7 GB, merged</span></div></li>
+        <li class="done" style="--wide-x:1;--wide-y:2;--wide-w:6;--wide-h:2;--slim-x:0;--slim-y:2;--slim-w:5;--slim-h:2;--left:0;--slim-left:0;--go:0.15s"><div><b>fix/cart-total</b><span>2.9 GB, merged</span></div></li>
+        <li class="done" style="--wide-x:7;--wide-y:2;--wide-w:8;--wide-h:1;--slim-x:0;--slim-y:4;--slim-w:7;--slim-h:1;--left:0;--slim-left:0;--go:0.18s"><div><b>feat/offline-maps</b><span>2.1 GB, merged</span></div></li>
+        <li class="done" style="--wide-x:16;--wide-y:2;--wide-w:6;--wide-h:1;--slim-x:4;--slim-y:5;--slim-w:7;--slim-h:1;--left:0;--slim-left:0;--go:0.24s"><div><b>feat/markdown-tables</b><span>1.6 GB, merged</span></div></li>
+        <li style="--wide-x:9;--wide-y:3;--wide-w:4;--wide-h:1;--slim-x:7;--slim-y:4;--slim-w:5;--slim-h:1;--left:0;--slim-left:1"><div><b>feat/share-links</b><span>900 MB, PR closed</span></div></li>
+      </ul>
+    </div>
+  </div>
+
+  <section aria-label="The app">
+    <video class="window" id="demo" autoplay muted loop playsinline poster="demo.webp" width="1120" height="854" aria-label="Shed clearing out finished worktrees">
+      <source src="demo.mp4" type="video/mp4">
+    </video>
+    <div class="caption">
+      <p class="muted">A native app, written in Swift. No account, no server, no tracking.</p>
+      <button type="button" id="play" hidden>Pause</button>
+    </div>
+  </section>
+
+  <section class="split">
+    <div>
+      <h2>What it finds</h2>
+      <p class="muted">You see the size of everything first and choose what goes. Shed can also clear out finished work on a schedule. That is off until you turn it on.</p>
+    </div>
+    <ul class="kinds">
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="#a98bfa" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2.4"/><circle cx="18" cy="7" r="2.4"/><circle cx="6" cy="19" r="2.4"/><path d="M6 7.5v9M18 9.5c0 4-6 3-11 7.5"/></svg><h3>Worktrees</h3><p>From Claude Code, Codex, Cursor, T3 Code, Superset or made by hand, with the state of their pull request.</p></li>
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="#f2a65a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 6l-9.5 9.5a2 2 0 0 0 3 3L17 9M12.5 4.500l7 7 1.500-1.500-3-3 .5-2.500-3-2.500z"/></svg><h3>Build folders</h3><p><code>node_modules</code>, <code>.next</code>, <code>target</code> and others like them.</p></li>
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="#6fd0bd" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/></svg><h3>Caches, simulators and browsers</h3><p>Downloads that dev tools fetch again when they need them, and old test devices.</p></li>
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="#f0cf5f" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><h3>Temp folders</h3><p>The ones agents made and forgot about.</p></li>
+    </ul>
+  </section>
+
+  <section class="split">
+    <div>
+      <h2>It only clears out finished work</h2>
+      <p class="muted">A worktree is finished when all four are true. If Shed cannot check one of them, the worktree stays.</p>
+    </div>
+    <div>
+      <ul class="rules">
+        <li><svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7.500"/></svg><span>Its pull request is merged.</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7.500"/></svg><span>Everything in it is committed.</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7.500"/></svg><span>No program is using it.</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7.500"/></svg><span>It holds no <code>.env</code> file that differs from the main copy.</span></li>
+      </ul>
+      <p class="muted">If you delete an unfinished one yourself, Shed saves its changes in git and moves the folder to the Trash. History brings worktrees back, with the changes that were not committed.</p>
+    </div>
+  </section>
+
+  <section class="split middle">
+    <div>
+      <h2>It waits in the menu bar</h2>
+      <p class="muted">See what can go and clear it out from there. When your disk is almost full, the free space shows next to the icon.</p>
+    </div>
+    <img class="menu" src="menu-bar.webp" width="980" height="598" loading="lazy" alt="The Shed menu, open in the Mac menu bar: 28.7 GB can go, with a Clear Out button">
+  </section>
+
+  <section>
+    <div class="wide-head">
+      <h2>It keeps your AI tools tidy too</h2>
+      <p class="muted">Every app, plugin, skill, connector (MCP server), agent and hook on your Mac is in one list, with the apps that use it.</p>
+    </div>
+    <img class="window" src="skills.webp" width="1680" height="1281" loading="lazy" alt="The Skills page in Shed, with skills from the stores of Claude, ChatGPT and Gemini in one list">
+    <ul class="facts">
+      <li><h3>Turn off, copy, remove</h3><p>Turn a tool off without losing its settings, or copy it to another app.</p></li>
+      <li><h3>Official stores together</h3><p>Browse Claude, ChatGPT, Cursor, Gemini, Copilot and others in one place.</p></li>
+      <li><h3>Checked before install</h3><p>Shed reads the files for known risky patterns and runs nothing. It is a check, not a guarantee.</p></li>
+    </ul>
+  </section>
+
+  <section class="split" id="terminal">
+    <div>
+      <h2>A command for you and your agents</h2>
+      <p class="muted">Homebrew installs <code>shed</code> too. With the DMG, turn it on in Settings. Every command takes <code>--json</code>, and nothing is deleted without <code>--yes</code>.</p>
+    </div>
+    <div>
+      <dl class="commands">
+        <div><dt><code>shed status</code></dt><dd>Free space, and what can go</dd></div>
+        <div><dt><code>shed clean</code></dt><dd>Shows what would be deleted</dd></div>
+        <div><dt><code>shed clean --yes</code></dt><dd>Deletes it</dd></div>
+        <div><dt><code>shed restore feat/checkout</code></dt><dd>Brings a worktree back</dd></div>
+        <div><dt><code>shed skills excel</code></dt><dd>Finds a skill of any app, and the file to read</dd></div>
+        <div><dt><code>shed off linear --in codex</code></dt><dd>Turns a connector off in one app</dd></div>
+      </dl>
+      <p class="muted">With <code>shed skills</code>, an agent looks a skill up when it needs one, instead of loading them all into every session.</p>
+    </div>
+  </section>
+
+  <section id="install">
+    <h2>Install Shed</h2>
+    <div class="install">
+      <div>
+        <h3>With Homebrew</h3>
+        <div class="command">
+          <svg viewBox="0 0 12 18" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l7 7-7 7"/></svg>
+          <code>brew install serhiichyipesh/tap/shed</code>
+          <button type="button" data-copy="brew install serhiichyipesh/tap/shed" aria-label="Copy the Homebrew command">Copy</button>
+        </div>
+        <p class="muted">This installs the app and the <code>shed</code> command. To see Shed in Applications, run the line Homebrew prints at the end.</p>
+      </div>
+      <div>
+        <h3>With the DMG</h3>
+        <a class="button light" href="https://github.com/serhiichyipesh/shed/releases/latest/download/Shed.dmg">Download Shed.dmg</a>
+        <p class="muted">Apple has not notarized it, so macOS blocks the first start. Open System Settings, then Privacy &amp; Security, and click Open Anyway.</p>
+      </div>
+    </div>
+    <p class="muted">Needs macOS 15 or newer, on Apple silicon or Intel. Shed uses the <a href="https://cli.github.com">GitHub CLI</a> to see which pull requests are merged.</p>
+  </section>
+</main>
+
+<footer>
+  <p>Logos belong to their owners. Shed is not connected to any of them.</p>
+  <a href="https://github.com/serhiichyipesh/shed">Source on GitHub</a>
+  <a href="https://github.com/serhiichyipesh/shed/blob/main/LICENSE">MIT license</a>
+</footer>
+<script src="script.js"></script>
+</body>
+</html>

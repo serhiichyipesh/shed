@@ -1,85 +1,135 @@
-<p align="center"><img src="docs/icon.png" width="112" alt=""></p>
-<h1 align="center">Shed</h1>
-<p align="center">A small native Mac app that clears out what coding agents leave behind,<br>and keeps their skills, connectors and plugins in one place.</p>
+<div align="center">
 
-![Overview: how much space can be freed](docs/overview.png)
+<img src="docs/icon.png" width="120" alt="">
 
-Coding agents make a new worktree for every task. Each one brings its own `node_modules` and build folder, and nobody deletes them after the merge. Shed finds them, checks that the work is merged, and deletes them. You can bring a deleted worktree back.
+# Shed
+
+**Your coding agents never clean up. Shed does.**
+
+A small native Mac app that clears out the worktrees, build folders and caches<br>that Claude Code, Codex and Cursor leave behind. It checks that the work is merged first.
+
+[Website](https://serhiichyipesh.github.io/shed/) · [Download](https://github.com/serhiichyipesh/shed/releases/latest/download/Shed.dmg) · [Install](#install) · [Command line](#command-line) · [Contributing](CONTRIBUTING.md)
+
+[![Release](https://img.shields.io/github/v/release/serhiichyipesh/shed?label=release&color=f0a23f)](https://github.com/serhiichyipesh/shed/releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/serhiichyipesh/shed/build.yml?branch=main&label=build&logo=github)](https://github.com/serhiichyipesh/shed/actions/workflows/build.yml)
+[![macOS 15+](https://img.shields.io/badge/macOS-15%2B-black?logo=apple)](#install)
+[![Swift](https://img.shields.io/badge/Swift-no_dependencies-f05138?logo=swift&logoColor=white)](#build-it-yourself)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3b82c4)](LICENSE)
+
+<br>
+
+<img src="docs/demo.gif" width="860" alt="Shed finds 28.7 GB, shows which worktrees are merged, clears them out, and lists them in History, where they can be brought back">
+
+</div>
+
+## Why
+
+An agent makes a new worktree for every task. Each one gets its own `node_modules` and its own build folder. The pull request gets merged, and the folder stays. A few weeks later your disk is full, and you no longer know which of those folders still matter.
+
+Shed knows. It asks git and GitHub about each one, and shows you what is safe to delete.
 
 ## Install
 
-**Homebrew**
-
 ```sh
 brew install serhiichyipesh/tap/shed
+```
+
+To see Shed in your Applications folder, link it there once:
+
+```sh
 ln -sfn "$(brew --prefix)/opt/shed/Shed.app" /Applications/Shed.app
 ```
 
-**DMG**: get [Shed.dmg](https://github.com/serhiichyipesh/shed/releases/latest/download/Shed.dmg) and drag Shed to Applications. It is not notarized by Apple yet, so macOS blocks the first start. Open **System Settings → Privacy & Security** and click **Open Anyway**.
+<details>
+<summary><b>Without Homebrew</b></summary>
+<br>
 
-Needs macOS 15 or newer, on Apple silicon or Intel. [GitHub CLI](https://cli.github.com) is needed to see which pull requests are merged.
+Download [Shed.dmg](https://github.com/serhiichyipesh/shed/releases/latest/download/Shed.dmg) and drag Shed to Applications.
 
-## Cleaning up
+Apple has not notarized it yet, so macOS blocks the first start. Open **System Settings → Privacy & Security** and click **Open Anyway**. You do this once.
 
-![Worktrees with the state of their pull requests](docs/worktrees.png)
+</details>
 
-- **Worktrees** from Claude Code, Codex, Cursor, T3 Code, Superset or made by hand, with the state of their pull request.
-- **Build folders**, such as `node_modules`, `.next` and `target`.
-- **Download caches, old simulators and browsers** of dev tools.
-- **Temp folders** agents forgot about.
+Shed needs macOS 15 or newer, on Apple silicon or Intel. To see which pull requests are merged, it uses the [GitHub CLI](https://cli.github.com) you are signed in to.
 
-Shed can also clear out finished work on a schedule. It is off until you turn it on.
+## What it clears out
 
-### What counts as finished
+| | |
+|:--|:--|
+| **Worktrees** | From Claude Code, Codex, Cursor, T3 Code, Superset, or made by hand |
+| **Build folders** | `node_modules`, `.next`, `target` and others you have not used for a week |
+| **Download caches** | npm, Homebrew, pip, Xcode and other tools. They download again when needed |
+| **Old simulators and browsers** | Off until you tick them, because they can hold your data |
+| **Temp folders** | The ones agents made and forgot |
 
-A worktree is finished only when its pull request is merged, everything is committed, no program uses it, and it holds no `.env` file that differs from the main copy. If Shed cannot check one of these, it does not call the worktree finished.
+### It never guesses
 
-Unfinished worktrees are never part of **Clear Out**. If you delete one yourself, Shed saves its changes in git and moves the folder to the Trash. **History** brings worktrees back, with the changes that were not committed.
+A worktree counts as finished only when **all** of this is true:
 
-## Your AI tools
+- its pull request is merged
+- everything in it is committed
+- no program is using it
+- it has no `.env` file that differs from your main copy
 
-![Skills from the official stores](docs/skills.png)
+If Shed cannot check one of these, the worktree stays.
 
-- See every app, plugin, skill, connector (MCP server), agent and hook, and which apps use it.
-- Turn one off without losing its settings, copy it to another app, update it or remove it.
-- Browse the official stores of Claude, ChatGPT, Cursor, Gemini, Copilot and others together.
-- Every install is checked for risky code first. The check reads files and runs nothing. It finds known patterns and is not a guarantee.
-- Save your setup in one file for another Mac. Keys are never in it.
+![Finished worktrees at the top, unfinished ones below](docs/worktrees.png)
 
-## In the terminal
+> [!TIP]
+> Cleared out the wrong one? **History** brings a worktree back, with the changes you had not committed.
 
-Shed also works as a command, for you and for your agents. Homebrew installs it. With the DMG, turn it on in Settings.
+### From the menu bar
+
+<img src="docs/menu-bar.png" width="490" alt="The Shed menu in the Mac menu bar, with 28.7 GB that can go">
+
+See what can go and clear it out without opening the app. When your disk is almost full, the free space shows next to the icon. Shed can also clear out finished work on a schedule. That is off until you turn it on.
+
+## Your AI tools, in one place
+
+![Skills from the official stores of Claude, ChatGPT and Gemini](docs/skills.png)
+
+- **See everything you have.** Apps, plugins, skills, connectors (MCP servers), agents and hooks, and which app uses each one.
+- **Turn things off without losing them.** Or copy them to another app, update them, or remove them.
+- **Browse the official stores together.** Claude, ChatGPT, Cursor, Gemini, Copilot and more.
+- **Know what you install.** Shed reads the files first and points at risky lines. It is a check for known tricks, not a guarantee.
+- **Move to a new Mac.** Your whole setup goes in one file, without your keys.
+
+## Command line
+
+Everything the app does, for you and for your agents. Nothing is deleted without `--yes`, and every command takes `--json`.
 
 ```sh
 shed status                    # free space, and what can go
 shed clean                     # shows what would be deleted
 shed clean --yes               # deletes it
 shed restore feat/checkout     # brings a worktree back
-shed skills excel              # finds a skill of any app, and the file to read
 shed off linear --in codex     # turns a connector off in one app
+shed skills excel              # finds a skill of any app, and the file to read
 ```
 
-`shed help` lists the rest. Every command takes `--json`. Nothing is deleted without `--yes`.
+Homebrew installs the command for you. With the DMG, turn it on in Settings.
 
-### Skills without filling the context
+### Skills that do not fill the context
 
-Agents load the name and description of every skill they have into each session. With `shed skills <words>` an agent looks a skill up when it needs one, whichever app it was installed for. Add this to your `CLAUDE.md` or `AGENTS.md`:
+An agent loads the name and description of each skill into every session. With `shed skills`, it looks one up only when a task needs it, whichever app it was installed for. Add this line to your `CLAUDE.md` or `AGENTS.md`:
 
-> Before a specialised task that none of your listed skills fits, run `shed skills <two or three words>` and read the file it names.
+```md
+Before a specialised task that none of your listed skills fits, run `shed skills <two or three words>` and read the file it names.
+```
 
-## Privacy
+## Private by design
 
-Shed has no account, no server and no tracking. It goes online to read the stores, look for updates, load logos and install what you pick, and it asks GitHub about your pull requests through your own `gh`.
+No account, no server, no tracking. Shed goes online to read the stores, look for updates, load logos and install what you pick. It asks about pull requests through your own `gh`.
 
-## Building
+## Build it yourself
 
 ```sh
+git clone https://github.com/serhiichyipesh/shed && cd shed
 ./build.sh        # builds, tests and installs to ~/Applications
-./build.sh dmg    # dist/Shed.dmg for Apple silicon and Intel
 ```
 
-You need Xcode 26 or newer. It is plain Swift and SwiftUI, without dependencies and without an Xcode project. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Plain Swift and SwiftUI. No dependencies and no Xcode project, but you need Xcode 26 or newer. Read [CONTRIBUTING.md](CONTRIBUTING.md) before your first pull request.
 
 ## License
 
-[MIT](LICENSE). Logos belong to their owners, and Shed is not connected to any of them. [Icons/LICENSE.txt](Icons/LICENSE.txt) lists where they come from.
+[MIT](LICENSE). Logos belong to their owners, and Shed is not connected to any of them. [Where they come from](Icons/LICENSE.txt).
