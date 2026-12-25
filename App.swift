@@ -145,6 +145,11 @@ struct RootView: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 8)
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Text("Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown")")
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit().textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 8)
+            }
             .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
         } detail: {
             detail.id(page).navigationTitle(page.title).frame(minWidth: 640, minHeight: 480)
